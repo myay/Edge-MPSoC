@@ -5,7 +5,7 @@
 // this repo
 +incdir+../../include
       
- // pulp/axi stuff
+// pulp/axi stuff
 ${PULP_AXI_PATH}/src/axi_pkg.sv
 ${PULP_AXI_PATH}/common_cells_repo/src/cf_math_pkg.sv
 ${PULP_AXI_PATH}/common_cells_repo/src/cb_filter_pkg.sv
@@ -161,12 +161,12 @@ ${PULP_AXI_PATH}/src/axi_from_mem.sv
 ../../modules/npu_wrapper/regs/generated/npu_wrapper_regs_pkg.sv   
 ../../modules/npu_wrapper/regs/generated/npu_wrapper_regs.sv
 ../../modules/dma/axi_dma_rd.sv
+../../modules/dma/axi_dma_wr.sv
 ../../modules/npu_wrapper/npu_wrapper.sv 
 
 // data sampler
 ../../modules/data_sampler_wrapper/regs/generated/data_sampler_wrapper_regs_pkg.sv   
 ../../modules/data_sampler_wrapper/regs/generated/data_sampler_wrapper_regs.sv
-../../modules/dma/axi_dma_wr.sv
 ../../modules/data_sampler_wrapper/data_sampler_wrapper.sv
 
 // sram node      
@@ -174,7 +174,6 @@ ${PULP_AXI_PATH}/src/axi_from_mem.sv
 ../../modules/sram_node/axi_sram_node.sv
 
 // cpu
-../../modules/cpu_bfm/cpu_bfm.sv
 ../../modules/picorv32/picorv32.v
 ../../modules/picorv32/cpu_picorv32_axi.sv
 
