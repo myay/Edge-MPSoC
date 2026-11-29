@@ -7,7 +7,7 @@ This flow is an example. Possible improvements are to improve the clock frequenc
 To extract PPA results, run:
 
 ```bash
-cd /soc_development/Edge-MPSoC/fpga/boards/test
+cd fpga/boards/test
 ./run.sh
 ```
 
