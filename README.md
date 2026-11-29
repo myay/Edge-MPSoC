@@ -7,6 +7,9 @@ Edge-MPSoC: A RISC-V System-on-Chip (SoC) framework for Edge AI including RTL mo
 * **`app/`**: Contains application source files (`start.s`) and the linker script (`sections.lds`). These are compiled into executable binaries for SRAM.
 * **`include/`**: Contains global SystemVerilog header files (e.g., `typedef.svh`).
 * **`modules/`**: Contains RTL designs (CPU, interconnects, wrappers, generated registers) and memory models (SRAM).
+* **`deps/`**: External dependencies as git submodules ([axi](https://github.com/pulp-platform/axi), [common_cells](https://github.com/pulp-platform/common_cells)), pinned to tested commits.
+* **`verification/`**: UVM testbench, environment and agents ([UVM README](verification/uvm/)).
+* **`fpga/`**: Vivado synthesis/implementation flow, filelists and timing constraints ([FPGA README](fpga/boards/test/)).
 
 ---
 
@@ -18,23 +21,28 @@ Ensure the following tools and toolchains are installed on your system:
 * [Surfer](https://surfer-project.org/) – Waveform viewer
 * [PeakRDL](https://github.com/SystemRDL/PeakRDL) – SystemRDL toolchain for register generation
 * [RISC-V GCC Toolchain](https://github.com/riscv-collab/riscv-gnu-toolchain) – Cross-compiler toolchain for RISC-V target architectures
-* [liblz4](https://packages.debian.org/sid/liblz4-dev) Install with ```sudo apt-get install liblz4-dev```
+* [liblz4](https://packages.debian.org/sid/liblz4-dev) – Compression library, install with `sudo apt-get install liblz4-dev`
 
-Ensure all required dependencies exist and that `common_cells` is located inside `axi`:
+### Getting the Sources
 
-1. Clone `Edge-MPSoC`.
-2. Clone the [axi](https://github.com/pulp-platform/axi) platform repository, commit [808e7b3](https://github.com/pulp-platform/axi/commit/808e7b326f9f259bd2831847d9362291500db641).
-3. Update `PULP_AXI_PATH` in `run_soc_tb.sh` to reflect the location of `axi/`.
-4. Clone the [common_cells](https://github.com/pulp-platform/common_cells) repository inside `axi/`, commit [177f07a](https://github.com/pulp-platform/common_cells/commit/177f07a435481855c118833927e63f186fa257ed).
-5. Update the location of data and exec SRAM init files (.Initfile) in `modules/soc_top/soc.sv` (firmware compilation steps are below) and for the data ram init file run `gen_mem.sh 1024` in `modules/sram_node`.
+The external dependencies (`axi`, `common_cells`) are included as git submodules in `deps/` and pinned to tested commits. Clone with:
 
-For convenience, structure your directories as follows:
-
-```text
-Edge-MPSoC/
-axi/
-└── common_cells/
+```bash
+git clone --recursive https://github.com/myay/Edge-MPSoC.git
 ```
+
+If you already cloned without `--recursive`, initialize the submodules:
+
+```bash
+git submodule update --init
+```
+
+> **Note:** Empty `deps/` folders or "file not found" errors during simulation mean the submodules were not initialized.
+
+### Memory Initialization
+
+Update the location of data and exec SRAM init files (.Initfile) in `modules/soc_top/soc.sv` (firmware compilation steps are below) and for the data ram init file run `gen_mem.sh 1024` in `modules/sram_node`.
+
 ---
 
 ## Register Map Generation (PeakRDL)
@@ -67,7 +75,7 @@ Compile `start.s` into a RISC-V ELF binary using `sections.lds`:
   riscv64-unknown-elf-gcc -march=rv32i -mabi=ilp32 -ffreestanding -nostartfiles -nostdlib -T sections.lds start.s -o firmware.elf
   ```
   
-* **Or Compile C file directly to hex:**
+* **Or compile C and assembly together:**
   ```bash
   riscv64-unknown-elf-gcc -march=rv32i -mabi=ilp32 -ffreestanding -nostdlib -Wl,-T,sections.lds start.s main.c -o firmware.elf
   ```
@@ -104,6 +112,18 @@ Execute the SoC testbench runner script:
 
 ---
 
+## UVM Verification
+
+See the [UVM README](verification/uvm/) for setup (`UVM_HOME`) and running the UVM testbench.
+
+---
+
+## FPGA Synthesis (Vivado)
+
+See the [FPGA README](fpga/boards/test/) for running synthesis/implementation and the generated reports.
+
+---
+
 TODOs:
 - picorv32 integration test
 - axi_spi_slave integration test
@@ -111,5 +131,5 @@ TODOs:
 - cpu (picorv32) bootup test with sanity checks
 - improve c-to-hex flow
 - set up nightly regression
-- FPGA prototyping
+- FPGA prototyping on a board
 - UART integration and printing output of UART pin in Verilator simulation to a terminal in real time
