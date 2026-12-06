@@ -170,6 +170,66 @@ module soc_tb;
            $display(">>>[TB] FAIL: NPU WDMA %0d word(s) wrong", errors);
       end
 
+            // =====================================================================
+      // SPI SLAVE INTEGRATION TEST
+      // =====================================================================
+      begin : spi_integration_test
+         logic [63:0] rd64;
+         logic [31:0] rd32;
+         logic [31:0] wr_words[];
+         int          errors;
+
+         errors = 0;
+         $display(">>>[TB] SPI test: start");
+
+         // 1. Idle: CS was inactive for the whole test so far -> no SPI traffic
+         if (spi_aw_count != 0 || spi_ar_count != 0) begin
+            $display(">>>[TB] ERROR: SPI port active while CS idle (AW=%0d AR=%0d)",
+                     spi_aw_count, spi_ar_count);
+            errors++;
+         end
+
+         // 2. SPI write two words -> lower and upper half of one 64-bit SRAM word
+         wr_words = '{32'hA5A5_0001, 32'h5A5A_0002};
+         spi_write(32'h1000_0100, wr_words);
+         #200;   // let the RX FIFO drain into AXI writes
+         if (spi_aw_count != 2) begin
+            $display(">>>[TB] ERROR: expected 2 SPI AXI writes, got %0d", spi_aw_count);
+            errors++;
+         end
+         i_soc.i_cpu_bfm.axi_read(32'h1000_0100, rd64);
+         if (rd64 !== 64'h5A5A_0002_A5A5_0001) begin
+            $display(">>>[TB] ERROR: SPI write -> BFM read got %h", rd64);
+            errors++;
+         end
+
+         // 3. BFM write -> SPI read of both halves
+         i_soc.i_cpu_bfm.axi_write(32'h1000_0108, 64'hCAFE_F00D_1234_5678);
+         spi_read(32'h1000_0108, rd32);
+         if (rd32 !== 32'h1234_5678) begin
+            $display(">>>[TB] ERROR: SPI read lower half got %h", rd32);
+            errors++;
+         end
+         spi_read(32'h1000_010C, rd32);
+         if (rd32 !== 32'hCAFE_F00D) begin
+            $display(">>>[TB] ERROR: SPI read upper half got %h", rd32);
+            errors++;
+         end
+
+         // 4. Idle again: no further writes after the test
+         #1000;
+         if (spi_aw_count != 2) begin
+            $display(">>>[TB] ERROR: SPI port kept writing while idle (AW=%0d)", spi_aw_count);
+            errors++;
+         end
+
+         if (errors == 0)
+           $display(">>>[TB] SUCCESS: SPI slave integration test passed (AW=%0d AR=%0d)",
+                    spi_aw_count, spi_ar_count);
+         else
+           $display(">>>[TB] FAIL: SPI slave integration test, %0d error(s)", errors);
+      end
+      
       #10000;
       $display(">>>Simulation limit reached. Ending...");
       $finish;
@@ -243,7 +303,65 @@ module soc_tb;
       rst_n_spi = 1'b1;
    end // initial begin
 
-   
+      // =========================================================================
+   // SPI MASTER MODEL (standard SPI, mode 0: SCLK idles low,
+   // slave samples SDI on the rising edge, shifts SDO on the falling edge)
+   // =========================================================================
+   localparam realtime SPI_HALF   = 10ns; // 50 MHz SCLK, matches constraints.xdc
+   // spi_slave_regs reg1 resets to 32; the slave counts 0..32 inclusive -> 33 cycles
+   localparam int      SPI_DUMMY  = 33;
+
+   // Shift out nbits of data MSB first on SDI0
+   task automatic spi_shift_out(input logic [31:0] data, input int nbits);
+      for (int i = nbits - 1; i >= 0; i--) begin
+         spi_sdi0 = data[i];
+         #(SPI_HALF) spi_sclk = 1'b1;   // slave samples here
+         #(SPI_HALF) spi_sclk = 1'b0;
+      end
+   endtask
+
+   // Clock in nbits from SDO0, MSB first (sampled on the rising edge)
+   task automatic spi_shift_in(output logic [31:0] data, input int nbits);
+      data = '0;
+      for (int i = nbits - 1; i >= 0; i--) begin
+         #(SPI_HALF) spi_sclk = 1'b1;
+         data[i] = spi_sdo0;
+         #(SPI_HALF) spi_sclk = 1'b0;
+      end
+   endtask
+
+   // Command 0x02: write 32-bit words starting at addr (address auto-increments by 4)
+   task automatic spi_write(input logic [31:0] addr, input logic [31:0] words[]);
+      spi_cs = 1'b0;
+      #(SPI_HALF);
+      spi_shift_out(32'h02, 8);
+      spi_shift_out(addr, 32);
+      foreach (words[i]) spi_shift_out(words[i], 32);
+      #(SPI_HALF) spi_cs = 1'b1;
+      #(4*SPI_HALF);
+   endtask
+
+   // Command 0x0B: read one 32-bit word from addr (after SPI_DUMMY dummy cycles)
+   task automatic spi_read(input logic [31:0] addr, output logic [31:0] data);
+      spi_cs = 1'b0;
+      #(SPI_HALF);
+      spi_shift_out(32'h0B, 8);
+      spi_shift_out(addr, 32);
+      repeat (SPI_DUMMY) spi_shift_out(32'h0, 1); // dummy cycles: slave fetches data over AXI
+      spi_shift_in(data, 32);
+      #(SPI_HALF) spi_cs = 1'b1;
+      #(4*SPI_HALF);
+   endtask
+
+   // =========================================================================
+   // MONITOR: count handshakes on the SPI slave's crossbar port (slave port 4)
+   // =========================================================================
+   int spi_aw_count = 0;
+   int spi_ar_count = 0;
+   always @(posedge clk) begin
+      if (i_soc.slv_reqs[4].aw_valid && i_soc.slv_resps[4].aw_ready) spi_aw_count++;
+      if (i_soc.slv_reqs[4].ar_valid && i_soc.slv_resps[4].ar_ready) spi_ar_count++;
+   end
    
    soc #(
 	 .SocAddrWidth ( AXI_ADDR_WIDTH ),
