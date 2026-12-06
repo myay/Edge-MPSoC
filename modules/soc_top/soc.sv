@@ -59,14 +59,8 @@ module soc #(
    slv_req_t  spi_req;
    slv_resp_t spi_resp;
 
-`ifdef SYNTHESIS
-   // FPGA: SPI slave is a real bus master. This is the path from the bus
-   // to the chip pins, so Vivado must keep everything reachable over it.
+   // Connect SPI to the bus
    assign slv_reqs[4] = spi_req;
-`else
-   // Simulation: SPI pins are not driven by the TB -> keep port tied off
-   assign slv_reqs[4] = '0;
-`endif
    assign spi_resp    = slv_resps[4];
 
    // axi_spi_slave drives every spi_req field except ATOP (no atomics).

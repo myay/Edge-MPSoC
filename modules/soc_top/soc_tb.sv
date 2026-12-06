@@ -226,16 +226,24 @@ module soc_tb;
    initial begin
       test_mode = 1'b0;
       spi_sclk  = 1'b0;
-      spi_cs    = 1'b1; // Inactive active-low CS
-      spi_mode  = 2'b00;
       spi_sdi0  = 1'b0;
       spi_sdi1  = 1'b0;
       spi_sdi2  = 1'b0;
       spi_sdi3  = 1'b0;
-      // 2. Hold reset low across multiple clock edges
+      // Async resets only act on an edge (negedge rstn / posedge cs).
+      // A 2-state simulator (Verilator) sees no X->0/1 edge at t=0, so create
+      // real edges: rstn 1->0 and cs 0->1.
+      rst_n_spi = 1'b1;
+      spi_cs    = 1'b0;
+      #1;
+      rst_n_spi = 1'b0; // assert reset
+      spi_cs    = 1'b1; // inactive (active-low CS); also resets the SPI-clock domain
+      // Hold reset low across multiple clock edges
       repeat (10) @(posedge clk);
       rst_n_spi = 1'b1;
-   end
+   end // initial begin
+
+   
    
    soc #(
 	 .SocAddrWidth ( AXI_ADDR_WIDTH ),
