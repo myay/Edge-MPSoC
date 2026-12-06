@@ -1,0 +1,63 @@
+# Edge-MPSoC ASIC Flow (IHP SG13G2, 130 nm)
+
+This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: reading the design with Yosys.
+
+## Required tools
+
+- **Yosys** with the **yosys-slang** plugin (SystemVerilog frontend). Both are included in the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build).
+
+Check that the plugin is available:
+
+```bash
+yosys -m slang -p "help read_slang"
+```
+
+Tools for later steps: OpenSTA (timing), OpenROAD (place and route), KLayout (GDS), IHP SG13G2 PDK.
+
+## Run
+
+```bash
+cd asic/ihp130
+./run.sh            # all stages
+./run.sh synth      # only Yosys synthesis
+```
+
+Results are written to `asic/ihp130/build/`:
+
+| File | Content |
+|------|---------|
+| `build/synth/yosys.log` | complete Yosys log |
+| `build/synth/reports/01_read_stat.rpt` | cell statistics after reading the design |
+
+## Flow steps
+
+| Step | Tool | Status |
+|------|------|--------|
+| 1. Read the design (SRAMs blackboxed) | Yosys + slang | done |
+| 2. Generic synthesis (no PDK) | Yosys | planned |
+| 3. Mapping to IHP standard cells | Yosys + liberty | planned |
+| 4. Static timing analysis | OpenSTA | planned |
+| 5. Floorplan, placement, CTS, routing | OpenROAD | planned |
+| 6. GDS export | KLayout | planned |
+
+## Folder structure
+
+```
+asic/
+├── ihp130/
+│   ├── README.md
+│   ├── run.sh                 main RTL-to-GDS runner (one function per stage)
+│   ├── sources_asic.f         filelist (copy of fpga/common/sources_synth.f)
+│   └── scripts/
+│       └── yosys_synth.tcl    Yosys steps
+└── stubs/
+    └── sram_behavioral_bb.sv  SRAM blackbox
+```
+
+## Memories (blackbox)
+
+The behavioral SRAMs (`modules/sram_node/sram_behavioral.sv`, 2 × 64 KB) would turn into about one million flip-flops in an ASIC. Instead, `sources_asic.f` lists the stub `asic/stubs/sram_behavioral_bb.sv`: same module name, parameters and ports, but marked `(* blackbox *)` and empty. The RTL itself is unchanged; the filelist selects the implementation.
+
+Check in `01_read_stat.rpt`: `sram_behavioral` appears as a cell with 2 instances.
+
+Later, the stub becomes a wrapper around an IHP SRAM macro. Since an ASIC SRAM cannot be preloaded (`InitFile` is ignored), the firmware is loaded via SPI.
