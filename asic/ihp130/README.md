@@ -6,6 +6,13 @@ This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the
 
 - **Yosys** with the **yosys-slang** plugin (SystemVerilog frontend). Both are included in the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build).
 
+Install (into `/opt`, uses sudo if needed; optionally pass a release date such as `2026-12-06`):
+
+```bash
+asic/ihp130/scripts/install_oss_cad_suite.sh
+source /opt/oss-cad-suite/environment
+```
+
 Check that the plugin is available:
 
 ```bash
