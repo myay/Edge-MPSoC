@@ -39,11 +39,12 @@ puts "========================================================"
 #   - SystemVerilog frontend: yosys-slang (-F: paths relative to the .f file)
 #   - SYNTHESIS hides simulation-only code
 #   - SRAMs are blackboxed via the filelist (asic/stubs/sram_behavioral_bb.sv)
-#   - --keep-hierarchy: slang flattens the design by default; keeping the
-#     modules gives per-module statistics
+#   - slang flattens the design into one module (default). This allows
+#     constants (e.g. the address map) to propagate across module borders.
+#     With --keep-hierarchy the cell count roughly doubles.
 # -----------------------------------------------------------------------------
 
-yosys read_slang -F $filelist -D SYNTHESIS --top $top --keep-hierarchy
+yosys read_slang -F $filelist -D SYNTHESIS --top $top
 yosys hierarchy -check -top $top
 
 yosys tee -o "$report_dir/01_read_stat.rpt" stat
@@ -51,7 +52,7 @@ yosys tee -o "$report_dir/01_read_stat.rpt" stat
 # -----------------------------------------------------------------------------
 # Step 2: generic synthesis (no PDK yet)
 #   - optimizes and maps to Yosys' generic gates ($_AND_, $_DFF_P_, ...)
-#   - hierarchy is kept, so the report shows area per module
+#   - the design is flat: the report shows totals for the whole SoC
 # -----------------------------------------------------------------------------
 
 yosys synth -top $top

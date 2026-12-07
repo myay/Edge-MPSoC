@@ -35,7 +35,7 @@ Results are written to `asic/ihp130/build/`:
 |------|---------|
 | `build/synth/yosys.log` | complete Yosys log |
 | `build/synth/reports/01_read_stat.rpt` | cell statistics after reading the design |
-| `build/synth/reports/02_generic_stat.rpt` | cell statistics after generic synthesis (per module) |
+| `build/synth/reports/02_generic_stat.rpt` | cell statistics after generic synthesis (whole SoC, flat) |
 | `build/synth/soc_generic.v` | gate-level netlist with generic Yosys cells (no PDK) |
 
 ## Flow steps
