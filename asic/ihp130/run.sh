@@ -13,6 +13,8 @@
 #   YOSYS      Yosys executable          (default: yosys)
 #   TOP        top-level module          (default: soc)
 #   BUILD_DIR  output directory          (default: <this dir>/build)
+#   PDK_ROOT   PDK install directory     (default: /opt/pdks)
+#   CLK_PERIOD_PS  target clock period   (default: 10000 = 100 MHz)
 # =============================================================================
 
 set -euo pipefail
@@ -25,6 +27,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 export SCRIPT_DIR REPO_ROOT
 export TOP="${TOP:-soc}"
 export BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build}"
+export PDK_ROOT="${PDK_ROOT:-/opt/pdks}"
+export CLK_PERIOD_PS="${CLK_PERIOD_PS:-10000}"
 YOSYS="${YOSYS:-yosys}"
 
 ALL_STAGES=(synth)
@@ -55,6 +59,8 @@ echo " Starting ASIC flow (IHP SG13G2)"
 echo " Top:        ${TOP}"
 echo " Repo Root:  ${REPO_ROOT}"
 echo " Build Dir:  ${BUILD_DIR}"
+echo " PDK Root:   ${PDK_ROOT}"
+echo " Clock:      ${CLK_PERIOD_PS} ps"
 echo " Stages:     ${STAGES[*]}"
 echo "========================================================"
 

@@ -1,6 +1,6 @@
 # Edge-MPSoC ASIC Flow (IHP SG13G2, 130 nm)
 
-This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: reading the design and generic synthesis with Yosys.
+This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells.
 
 ## Required tools
 
@@ -36,6 +36,8 @@ cd asic/ihp130
 ./run.sh synth      # only Yosys synthesis
 ```
 
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (target clock period, default `10000` = 100 MHz), `TOP`, `BUILD_DIR`.
+
 Results are written to `asic/ihp130/build/`:
 
 | File | Content |
@@ -44,6 +46,8 @@ Results are written to `asic/ihp130/build/`:
 | `build/synth/reports/01_read_stat.rpt` | cell statistics after reading the design |
 | `build/synth/reports/02_generic_stat.rpt` | cell statistics after generic synthesis (whole SoC, flat) |
 | `build/synth/soc_generic.v` | gate-level netlist with generic Yosys cells (no PDK) |
+| `build/synth/reports/03_mapped_stat.rpt` | IHP cell statistics and area in µm² (without SRAMs) |
+| `build/synth/soc_netlist.v` | gate-level netlist with IHP standard cells (input for OpenSTA / OpenROAD) |
 
 ## Flow steps
 
@@ -51,7 +55,7 @@ Results are written to `asic/ihp130/build/`:
 |------|------|--------|
 | 1. Read the design (SRAMs blackboxed) | Yosys + slang | done |
 | 2. Generic synthesis (no PDK) | Yosys | done |
-| 3. Mapping to IHP standard cells | Yosys + liberty | planned |
+| 3. Mapping to IHP standard cells | Yosys + liberty | done |
 | 4. Static timing analysis | OpenSTA | planned |
 | 5. Floorplan, placement, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |

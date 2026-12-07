@@ -22,6 +22,24 @@ proc env_or {name default} {
 set repo_root  [env_or REPO_ROOT [file normalize "$flow_dir/../.."]]
 set top        [env_or TOP       soc]
 set build_dir  [env_or BUILD_DIR "$flow_dir/build"]
+set pdk_root   [env_or PDK_ROOT  /opt/pdks]
+set clk_ps     [env_or CLK_PERIOD_PS 10000]
+
+# IHP SG13G2 standard cells, typical corner (1.20 V, 25 C)
+set lib "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib"
+if {![file exists $lib]} {
+   error "Liberty file not found: $lib (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
+}
+
+# Cells synthesis must not use (special purpose):
+#   delay cells (hold fixing), signal hold, clock gates, scan flops,
+#   antenna/fill/decap (physical only)
+set dont_use {
+   sg13g2_dlygate4sd*  sg13g2_sighold  sg13g2_lgcp_1  sg13g2_slgcp_1
+   sg13g2_sdf*  sg13g2_antennanp  sg13g2_fill_*  sg13g2_decap_*
+}
+set dont_use_args {}
+foreach c $dont_use { lappend dont_use_args -dont_use $c }
 
 set filelist   "$flow_dir/sources_asic.f"
 set report_dir "$build_dir/synth/reports"
@@ -31,6 +49,8 @@ puts "========================================================"
 puts " Yosys synthesis"
 puts "   Top:        $top"
 puts "   Filelist:   $filelist"
+puts "   Liberty:    $lib"
+puts "   Clock:      $clk_ps ps"
 puts "   Reports:    $report_dir"
 puts "========================================================"
 
@@ -61,7 +81,64 @@ yosys tee -o "$report_dir/02_generic_stat.rpt" stat
 yosys write_verilog -noattr "$build_dir/synth/${top}_generic.v"
 
 # -----------------------------------------------------------------------------
+# Step 3: map to IHP standard cells
+#   - dfflibmap: flip-flops -> IHP flops (all IHP flops have an async reset;
+#     flops without reset get RESET_B tied to 1)
+#   - abc: combinational logic -> IHP gates, timing-driven with the clock period
+#   - hilomap: constants -> tie cells, needed for place & route
+# -----------------------------------------------------------------------------
+
+# Load the IHP cells as blackboxes (-lib): Yosys then knows their names and
+# ports, so the netlist can instantiate them. The cell contents stay unknown.
+yosys read_liberty -lib $lib
+
+# Replace the generic flip-flops ($_DFF_*) with IHP flops from the liberty.
+# Yosys picks the cell whose ff() group fits (here: sg13g2_dfrbpq_1).
+# Missing features are added: a flop without reset gets RESET_B tied to 1.
+# Runs before abc, because abc only handles combinational logic.
+yosys dfflibmap -liberty $lib {*}$dont_use_args
+
+# Map all combinational logic ($_AND_, $_MUX_, ...) to IHP gates with ABC.
+# ABC reads function, area and delay tables from the liberty and optimizes
+# the logic so that paths fit into the clock period (-D, in ps).
+# -dont_use keeps the special-purpose cells out (list above).
+yosys abc -liberty $lib -D $clk_ps {*}$dont_use_args
+
+# Remove wires and cells left unused after mapping.
+yosys opt_clean
+
+# Replace constant 1/0 drivers with tie cells (sg13g2_tiehi / sg13g2_tielo).
+# In a layout, a gate input cannot be wired straight to VDD/VSS; it needs a
+# tie cell. -singleton: one tie cell per value for the whole design
+# (OpenROAD later splits the high fanout, see repair_tie_fanout).
+yosys hilomap -singleton -hicell sg13g2_tiehi L_HI -locell sg13g2_tielo L_LO
+
+# Undefined values (x) left in the design are set to 0, so the netlist has
+# only defined signals.
+yosys setundef -zero
+
+# Split multi-bit ports into single-bit ports (e.g. data[7:0] -> data[0] ...
+# data[7]). Place & route tools work with single-bit pins.
+yosys splitnets -ports
+
+# Final cleanup: also remove unused wires that still carry names (-purge).
+yosys opt_clean -purge
+
+# Check: no generic Yosys cells ($_AND_, $_DFF_, ...) may be left.
+# If one is left, Yosys stops here with an error.
+yosys select -assert-none t:\$_*
+
+# Cell statistics; with -liberty it also adds up the cell areas (in um^2).
+# tee -o writes the output into the report file as well.
+yosys tee -o "$report_dir/03_mapped_stat.rpt" stat -liberty $lib
+
+# Write the gate-level netlist (input for OpenSTA / OpenROAD). The options
+# keep it plain for other tools: no attributes (-noattr), no expressions
+# such as assign a = b & c (-noexpr), no hex or decimal constants
+# (-nohex, -nodec; constants are written as bits).
+yosys write_verilog -noattr -noexpr -nohex -nodec "$build_dir/synth/${top}_netlist.v"
+
+# -----------------------------------------------------------------------------
 # Next steps (added one by one):
-#   Step 3: map to IHP standard cells      (dfflibmap / abc with liberty)
-#   Step 4: write the netlist for OpenSTA / OpenROAD
+#   Step 4: static timing analysis with OpenSTA (netlist + SDC)
 # -----------------------------------------------------------------------------
