@@ -36,67 +36,11 @@ module data_sampler #(
 			 );
 
    // =========================================================================
-   // DEBUG STATUS MONITOR
-   // =========================================================================
-
-   // 1. Monitor Write DMA Errors
-   initial begin
-      forever @(posedge clk_i) begin
-         if (debug_wdma_status_valid) begin
-            if (debug_wdma_status_error != 4'h0) begin
-               $display("[%0t] [WDMA_ERROR] err=%0h", $time, debug_wdma_status_error);
-            end
-         end
-      end
-   end
-
-   // 2. Monitor Successful Write Bursts
-   always @(posedge clk_i) begin
-      if (mst_req_o.w_valid && mst_resp_i.w_ready && mst_req_o.w.last) begin
-         $display("[%0t] [WDMA_OK] Burst transfer write complete to RAM", $time);
-      end
-   end
-
-   // =========================================================================
    // REGFILE STRUCTS
    // =========================================================================
    data_sampler_wrapper_regs_pkg::data_sampler_wrapper_regs__out_t regs_hwif_out;
    data_sampler_wrapper_regs_pkg::data_sampler_wrapper_regs__in_t  regs_hwif_in;
 
-   // =========================================================================
-   // HARDWARE TO REGISTER MAPPING (hwif_in)
-   // =========================================================================
-   always_comb begin
-      // 1. Status Register: Busy Flag
-      regs_hwif_in.REG_WDMA_STATUS.busy.next = desc_valid_q;
-
-      // 2. Status Register: Transfer Complete Flag
-      regs_hwif_in.REG_WDMA_STATUS.done.next = debug_wdma_status_valid;
-      
-      // 3. Error Register: Error Code
-      regs_hwif_in.REG_WDMA_ERR.error.next   = wdma_error_q;
-   end
-   
-   // =========================================================================
-   // ERROR CAPTURE FLOP
-   // =========================================================================
-   logic [3:0] wdma_error_q;
-
-   always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-         wdma_error_q <= 4'h0;
-      end else begin
-         // Clear the error code when a new transfer is launched
-         if (wdma_valid) begin
-            wdma_error_q <= 4'h0;
-         end
-         // Catch the error if the DMA status valid fires with a non-zero error
-         else if (debug_wdma_status_valid && (debug_wdma_status_error != 4'h0)) begin
-            wdma_error_q <= debug_wdma_status_error;
-         end
-      end
-   end 
-   
    // =========================================================================
    // AXI-LITE WIRES
    // =========================================================================
@@ -459,5 +403,63 @@ module data_sampler #(
                   $time, sampler_axis_data, sampler_axis_last);
       end
    end
+
+   // =========================================================================
+   // ERROR CAPTURE FLOP
+   // =========================================================================
+   logic [3:0] wdma_error_q;
+
+   always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+         wdma_error_q <= 4'h0;
+      end else begin
+         // Clear the error code when a new transfer is launched
+         if (wdma_valid) begin
+            wdma_error_q <= 4'h0;
+         end
+         // Catch the error if the DMA status valid fires with a non-zero error
+         else if (debug_wdma_status_valid && (debug_wdma_status_error != 4'h0)) begin
+            wdma_error_q <= debug_wdma_status_error;
+         end
+      end
+   end 
+
+   // =========================================================================
+   // HARDWARE TO REGISTER MAPPING (hwif_in)
+   // =========================================================================
+   always_comb begin
+      // 1. Status Register: Busy Flag
+      regs_hwif_in.REG_WDMA_STATUS.busy.next = desc_valid_q;
+
+      // 2. Status Register: Transfer Complete Flag
+      regs_hwif_in.REG_WDMA_STATUS.done.next = debug_wdma_status_valid;
+
+      // 3. Error Register: Error Code
+      regs_hwif_in.REG_WDMA_ERR.error.next   = wdma_error_q;
+   end
+
+`ifndef SYNTHESIS
+   // =========================================================================
+   // DEBUG STATUS MONITOR (simulation only)
+   // =========================================================================
+
+   // 1. Monitor Write DMA Errors
+   initial begin
+      forever @(posedge clk_i) begin
+         if (debug_wdma_status_valid) begin
+            if (debug_wdma_status_error != 4'h0) begin
+               $display("[%0t] [WDMA_ERROR] err=%0h", $time, debug_wdma_status_error);
+            end
+         end
+      end
+   end
+
+   // 2. Monitor Successful Write Bursts
+   always @(posedge clk_i) begin
+      if (mst_req_o.w_valid && mst_resp_i.w_ready && mst_req_o.w.last) begin
+         $display("[%0t] [WDMA_OK] Burst transfer write complete to RAM", $time);
+      end
+   end
+`endif
 
 endmodule

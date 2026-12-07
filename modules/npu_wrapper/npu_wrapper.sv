@@ -44,29 +44,6 @@ module npu_wrapper #(
                         );
 
    // =========================================================================
-   // DEBUG STATUS MONITOR
-   // =========================================================================
-
-   // 1. Keep this block to monitor ERRORS (Control Plane)
-   initial begin
-      forever @(posedge clk_i) begin
-         if (debug_rdma_status_valid) begin
-            if (debug_rdma_status_error != 4'h0) begin
-               $display("[%0t] [RDMA_ERROR] err=%0h", $time, debug_rdma_status_error);
-            end
-         end
-      end
-   end
-
-   // 2. Add this block to monitor SUCCESS (Data Plane)
-   always @(posedge clk_i) begin
-      // We look for valid data, ready from downstream, and the TLAST pulse
-      if (npu_core_valid && npu_core_ready && npu_core_last_raw) begin
-         $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
-      end
-   end
-
-   // =========================================================================
    // REGFILE STRUCTS
    // =========================================================================
 
@@ -607,5 +584,30 @@ module npu_wrapper #(
       if (mst_resp_i.r_valid && mst_req_o.r_ready)
         r_count <= r_count + 1;
    end
+
+`ifndef SYNTHESIS
+   // =========================================================================
+   // DEBUG STATUS MONITOR (simulation only)
+   // =========================================================================
+
+   // 1. Keep this block to monitor ERRORS (Control Plane)
+   initial begin
+      forever @(posedge clk_i) begin
+         if (debug_rdma_status_valid) begin
+            if (debug_rdma_status_error != 4'h0) begin
+               $display("[%0t] [RDMA_ERROR] err=%0h", $time, debug_rdma_status_error);
+            end
+         end
+      end
+   end
+
+   // 2. Add this block to monitor SUCCESS (Data Plane)
+   always @(posedge clk_i) begin
+      // We look for valid data, ready from downstream, and the TLAST pulse
+      if (npu_core_valid && npu_core_ready && npu_core_last_raw) begin
+         $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
+      end
+   end
+`endif
 
 endmodule
