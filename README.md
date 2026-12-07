@@ -14,6 +14,7 @@ Edge-MPSoC: A RISC-V System-on-Chip (SoC) framework for Edge AI including RTL mo
 * **`deps/`**: External dependencies as git submodules ([axi](https://github.com/pulp-platform/axi), [common_cells](https://github.com/pulp-platform/common_cells)), pinned to tested commits.
 * **`verification/`**: UVM testbench, environment and agents ([UVM README](verification/uvm/)).
 * **`fpga/`**: Vivado synthesis/implementation flow, filelists and timing constraints ([FPGA README](fpga/boards/test/)).
+* **`asic/`**: Open-source ASIC flow for the IHP SG13G2 130 nm PDK (Yosys, OpenSTA, OpenROAD), filelists and SRAM blackboxes ([ASIC README](asic/ihp130/)).
 
 ---
 
@@ -125,6 +126,12 @@ See the [UVM README](verification/uvm/) for setup (`UVM_HOME`) and running the U
 ## FPGA Synthesis (Vivado)
 
 See the [FPGA README](fpga/boards/test/) for running synthesis/implementation and the generated reports.
+
+---
+
+## ASIC Flow (IHP SG13G2, open-source)
+
+See the [ASIC README](asic/ihp130/) for installing the tools and the PDK, running the flow and the generated reports.
 
 ---
 
