@@ -39,16 +39,28 @@ puts "========================================================"
 #   - SystemVerilog frontend: yosys-slang (-F: paths relative to the .f file)
 #   - SYNTHESIS hides simulation-only code
 #   - SRAMs are blackboxed via the filelist (asic/stubs/sram_behavioral_bb.sv)
+#   - --keep-hierarchy: slang flattens the design by default; keeping the
+#     modules gives per-module statistics
 # -----------------------------------------------------------------------------
 
-yosys read_slang -F $filelist -D SYNTHESIS --top $top
+yosys read_slang -F $filelist -D SYNTHESIS --top $top --keep-hierarchy
 yosys hierarchy -check -top $top
 
 yosys tee -o "$report_dir/01_read_stat.rpt" stat
 
 # -----------------------------------------------------------------------------
+# Step 2: generic synthesis (no PDK yet)
+#   - optimizes and maps to Yosys' generic gates ($_AND_, $_DFF_P_, ...)
+#   - hierarchy is kept, so the report shows area per module
+# -----------------------------------------------------------------------------
+
+yosys synth -top $top
+
+yosys tee -o "$report_dir/02_generic_stat.rpt" stat
+yosys write_verilog -noattr "$build_dir/synth/${top}_generic.v"
+
+# -----------------------------------------------------------------------------
 # Next steps (added one by one):
-#   Step 2: generic synthesis, no PDK      (synth -top $top)
 #   Step 3: map to IHP standard cells      (dfflibmap / abc with liberty)
 #   Step 4: write the netlist for OpenSTA / OpenROAD
 # -----------------------------------------------------------------------------
