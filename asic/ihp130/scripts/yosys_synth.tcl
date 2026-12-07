@@ -31,6 +31,12 @@ if {![file exists $lib]} {
    error "Liberty file not found: $lib (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
 }
 
+# IHP SRAM macro (1024 x 64 bit = 8 KB), used in sram/sram_behavioral_ihp.sv
+set sram_lib "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_typ_1p20V_25C.lib"
+if {![file exists $sram_lib]} {
+   error "Liberty file not found: $sram_lib (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
+}
+
 # Cells synthesis must not use (special purpose):
 #   delay cells (hold fixing), signal hold, clock gates, scan flops,
 #   antenna/fill/decap (physical only)
@@ -50,6 +56,7 @@ puts " Yosys synthesis"
 puts "   Top:        $top"
 puts "   Filelist:   $filelist"
 puts "   Liberty:    $lib"
+puts "   SRAM:       $sram_lib"
 puts "   Clock:      $clk_ps ps"
 puts "   Reports:    $report_dir"
 puts "========================================================"
@@ -58,12 +65,15 @@ puts "========================================================"
 # Step 1: read the design
 #   - SystemVerilog frontend: yosys-slang (-F: paths relative to the .f file)
 #   - SYNTHESIS hides simulation-only code
-#   - SRAMs are blackboxed via the filelist (asic/stubs/sram_behavioral_bb.sv)
+#   - SRAMs: the filelist selects sram/sram_behavioral_ihp.sv, a wrapper around
+#     the IHP SRAM macro. The macro is loaded first from its liberty as a
+#     blackbox (-lib: name and ports only), so slang can resolve it.
 #   - slang flattens the design into one module (default). This allows
 #     constants (e.g. the address map) to propagate across module borders.
 #     With --keep-hierarchy the cell count roughly doubles.
 # -----------------------------------------------------------------------------
 
+yosys read_liberty -lib $sram_lib
 yosys read_slang -F $filelist -D SYNTHESIS --top $top
 yosys hierarchy -check -top $top
 
@@ -128,9 +138,10 @@ yosys opt_clean -purge
 # If one is left, Yosys stops here with an error.
 yosys select -assert-none t:\$_*
 
-# Cell statistics; with -liberty it also adds up the cell areas (in um^2).
+# Cell statistics; with -liberty it also adds up the cell areas (in um^2),
+# here for the standard cells and the SRAM macros.
 # tee -o writes the output into the report file as well.
-yosys tee -o "$report_dir/03_mapped_stat.rpt" stat -liberty $lib
+yosys tee -o "$report_dir/03_mapped_stat.rpt" stat -liberty $lib -liberty $sram_lib
 
 # Write the gate-level netlist (input for OpenSTA / OpenROAD). The options
 # keep it plain for other tools: no attributes (-noattr), no expressions

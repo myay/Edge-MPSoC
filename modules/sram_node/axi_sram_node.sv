@@ -82,7 +82,7 @@ module axi_ram_module #(
 			       .rst_ni   (rst_ni),
 			       .req_i    (mem_req),
 			       .we_i     (mem_we),
-			       .addr_i   (mem_addr[11:3]), // Map AXI byte-address to word-index
+			       .addr_i   (mem_addr[$clog2(MemDepth)+2:3]), // Map AXI byte-address to word-index (8 bytes per word)
 			       .wdata_i  (mem_wdata),
 			       .be_i     (mem_strb),
 			       .rvalid_o (mem_rvalid),

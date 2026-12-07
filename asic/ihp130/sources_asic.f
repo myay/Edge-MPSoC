@@ -170,8 +170,8 @@
 ../../modules/data_sampler_wrapper/data_sampler_wrapper.sv
 
 // sram node      
-// blackbox instead of ../../modules/sram_node/sram_behavioral.sv
-../stubs/sram_behavioral_bb.sv
+// IHP SRAM macro wrapper instead of ../../modules/sram_node/sram_behavioral.sv
+sram/sram_behavioral_ihp.sv
 ../../modules/sram_node/axi_sram_node.sv
 
 // cpu
