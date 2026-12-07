@@ -19,7 +19,14 @@ Check that the plugin is available:
 yosys -m slang -p "help read_slang"
 ```
 
-Tools for later steps: OpenSTA (timing), OpenROAD (place and route), KLayout (GDS), IHP SG13G2 PDK.
+- **IHP SG13G2 PDK** ([IHP-Open-PDK](https://github.com/IHP-GmbH/IHP-Open-PDK)), pinned commit, only the digital parts (~300 MB):
+
+```bash
+asic/ihp130/scripts/install_ihp_pdk.sh        # into /opt/pdks (sudo if needed)
+export PDK_ROOT=/opt/pdks
+```
+
+Tools for later steps: OpenSTA (timing), OpenROAD (place and route), KLayout (GDS).
 
 ## Run
 
