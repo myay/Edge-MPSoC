@@ -96,14 +96,18 @@ module data_sampler #(
             desc_addr_q  <= wdma_addr;
             desc_len_q   <= wdma_len;
 
+`ifndef SYNTHESIS
             $display("[%0t] WDMA DESC QUEUED addr=%h len=%0d",
                      $time, wdma_addr, wdma_len);
+`endif
          end
 
          if (desc_valid_q && wdma_desc_ready) begin
             desc_valid_q <= 1'b0;
 
+`ifndef SYNTHESIS
             $display("[%0t] WDMA DESC ACCEPTED BY DMA ENGINE", $time);
+`endif
          end
       end
    end 
@@ -375,6 +379,7 @@ module data_sampler #(
 							  .hwif_out        ( regs_hwif_out  )
 							  );
 
+`ifndef SYNTHESIS
    // =========================================================================
    // CONSOLE DEBUG MONITOR PRINTS
    // =========================================================================
@@ -403,6 +408,7 @@ module data_sampler #(
                   $time, sampler_axis_data, sampler_axis_last);
       end
    end
+`endif
 
    // =========================================================================
    // ERROR CAPTURE FLOP

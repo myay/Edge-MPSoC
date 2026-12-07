@@ -118,18 +118,22 @@ module npu_wrapper #(
             desc_addr_q  <= rdma_addr;
             desc_len_q   <= rdma_len;
 
+`ifndef SYNTHESIS
             $display("[%0t] RDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      rdma_addr,
                      rdma_len);
+`endif
          end
 
          if (desc_valid_q && rdma_desc_ready) begin
 
             desc_valid_q <= 1'b0;
 
+`ifndef SYNTHESIS
             $display("[%0t] DMA DESC ACCEPTED",
                      $time);
+`endif
          end
       end
    end 
@@ -180,18 +184,22 @@ module npu_wrapper #(
             wdesc_addr_q  <= wdma_addr;
             wdesc_len_q   <= wdma_len;
 
+`ifndef SYNTHESIS
             $display("[%0t] WDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      wdma_addr,
                      wdma_len);
+`endif
          end
 
          if (wdesc_valid_q && wdma_desc_ready) begin
 
             wdesc_valid_q <= 1'b0;
 
+`ifndef SYNTHESIS
             $display("[%0t] WDMA DESC ACCEPTED",
                      $time);
+`endif
          end
       end
    end
@@ -535,6 +543,7 @@ module npu_wrapper #(
                                         .hwif_out        ( regs_hwif_out  )
                                         );
 
+`ifndef SYNTHESIS
    // =========================================================================
    // DEBUG PRINTS
    // =========================================================================
@@ -585,7 +594,6 @@ module npu_wrapper #(
         r_count <= r_count + 1;
    end
 
-`ifndef SYNTHESIS
    // =========================================================================
    // DEBUG STATUS MONITOR (simulation only)
    // =========================================================================
