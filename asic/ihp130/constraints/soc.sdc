@@ -71,7 +71,10 @@ set_input_delay  -clock spi_sclk -min 0.000 [get_ports {spi_cs_i spi_sdi*_i}]
 set_output_delay -clock spi_sclk -max 4.000 [get_ports {spi_sdo*_o spi_mode_o*}]
 set_output_delay -clock spi_sclk -min 0.000 [get_ports {spi_sdo*_o spi_mode_o*}]
 
-# PicoRV32 trap flag: status output without timing requirement
+# PicoRV32 trap flag: status output without timing requirement.
+# The output delay only marks the port as constrained (check_setup);
+# the false path then removes the timing check.
+set_output_delay -clock sys_clk 0.000 [get_ports cpu_trap_o]
 set_false_path -to [get_ports cpu_trap_o]
 
 # Electrical environment of the ports. Without pads (added later), we assume:

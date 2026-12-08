@@ -72,7 +72,7 @@ Results are written to `asic/ihp130/build/`:
 | 1. Read the design (SRAMs as IHP macros) | Yosys + slang | done |
 | 2. Generic synthesis (no PDK) | Yosys | done |
 | 3. Mapping to IHP standard cells | Yosys + liberty | done |
-| 4. Static timing analysis (pre-layout) | OpenSTA | implemented, first run pending |
+| 4. Static timing analysis (pre-layout) | OpenSTA | done |
 | 5. Floorplan, placement, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
