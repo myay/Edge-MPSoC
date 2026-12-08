@@ -32,10 +32,13 @@ for tool in curl python3; do
    command -v "$tool" >/dev/null || { echo "Missing tool: $tool (sudo apt install $tool)"; exit 1; }
 done
 
-# Ubuntu version decides which package to take
-. /etc/os-release
-if [ "${ID:-}" != "ubuntu" ]; then
-   echo "This script supports Ubuntu only (found: ${ID:-unknown})."
+# Ubuntu version decides which package to take.
+# Read in a subshell: /etc/os-release defines its own VERSION variable,
+# which would overwrite ours.
+OS_ID="$(. /etc/os-release && echo "${ID:-}")"
+VERSION_ID="$(. /etc/os-release && echo "${VERSION_ID:-}")"
+if [ "$OS_ID" != "ubuntu" ]; then
+   echo "This script supports Ubuntu only (found: ${OS_ID:-unknown})."
    echo "See https://openroad.readthedocs.io (Docker or building from source)."
    exit 1
 fi
