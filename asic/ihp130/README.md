@@ -1,6 +1,6 @@
 # Edge-MPSoC ASIC Flow (IHP SG13G2, 130 nm)
 
-This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells.
+This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, and static timing analysis with OpenSTA.
 
 ## Required tools
 
@@ -26,7 +26,14 @@ asic/ihp130/scripts/install_ihp_pdk.sh        # into /opt/pdks (sudo if needed)
 export PDK_ROOT=/opt/pdks
 ```
 
-Tools for later steps: OpenSTA (timing), OpenROAD (place and route), KLayout (GDS).
+- **OpenROAD** (place and route), which also brings **OpenSTA** (`sta`, static timing analysis). Prebuilt Ubuntu packages (22.04, 24.04) from [OpenROAD VaultLink](https://vaultlink.precisioninno.com), pinned version, installed with apt (needs sudo; pass `latest` for the newest release):
+
+```bash
+asic/ihp130/scripts/install_openroad.sh
+openroad -version
+```
+
+Tools for later steps: KLayout (GDS).
 
 ## Run
 
@@ -34,9 +41,10 @@ Tools for later steps: OpenSTA (timing), OpenROAD (place and route), KLayout (GD
 cd asic/ihp130
 ./run.sh            # all stages
 ./run.sh synth      # only Yosys synthesis
+./run.sh sta        # only static timing analysis (needs the netlist from synth)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (target clock period, default `10000` = 100 MHz), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `TOP`, `BUILD_DIR`.
 
 Results are written to `asic/ihp130/build/`:
 
@@ -48,6 +56,14 @@ Results are written to `asic/ihp130/build/`:
 | `build/synth/soc_generic.v` | gate-level netlist with generic Yosys cells (no PDK) |
 | `build/synth/reports/03_mapped_stat.rpt` | IHP cell statistics and area in µm² (standard cells + SRAM macros) |
 | `build/synth/soc_netlist.v` | gate-level netlist with IHP standard cells (input for OpenSTA / OpenROAD) |
+| `build/sta/<corner>/sta.log` | complete OpenSTA log, per corner (`typ`, `slow`) |
+| `build/sta/<corner>/00_summary.rpt` | worst setup/hold slack, total negative slack, max. frequency per clock |
+| `build/sta/<corner>/01_check_setup.rpt` | missing constraints (unclocked flops, unconstrained paths, loops) |
+| `build/sta/<corner>/02_clocks.rpt` | defined clocks |
+| `build/sta/<corner>/03_setup_paths.rpt` | worst setup paths per clock, stage by stage |
+| `build/sta/<corner>/04_hold_paths.rpt` | worst hold paths per clock |
+| `build/sta/<corner>/05_min_period.rpt` | minimum clock period / maximum frequency per clock |
+| `build/sta/<corner>/06_drv_violations.rpt` | max slew / capacitance / fanout violations |
 
 ## Flow steps
 
@@ -56,7 +72,7 @@ Results are written to `asic/ihp130/build/`:
 | 1. Read the design (SRAMs as IHP macros) | Yosys + slang | done |
 | 2. Generic synthesis (no PDK) | Yosys | done |
 | 3. Mapping to IHP standard cells | Yosys + liberty | done |
-| 4. Static timing analysis | OpenSTA | planned |
+| 4. Static timing analysis (pre-layout) | OpenSTA | implemented, first run pending |
 | 5. Floorplan, placement, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
@@ -68,8 +84,15 @@ asic/
 │   ├── README.md
 │   ├── run.sh                 main RTL-to-GDS runner (one function per stage)
 │   ├── sources_asic.f         filelist (copy of fpga/common/sources_synth.f)
+│   ├── constraints/
+│   │   └── soc.sdc            timing constraints (clocks, I/O, exceptions)
 │   ├── scripts/
-│   │   └── yosys_synth.tcl    Yosys steps
+│   │   ├── yosys_synth.tcl    Yosys steps
+│   │   ├── sta.tcl            OpenSTA steps
+│   │   └── install_*.sh       tool and PDK installation
+│   ├── cells/
+│   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
+│   │   └── pulp_clock_mux2.sv      SPI clock mux as fixed IHP cell
 │   └── sram/
 │       └── sram_behavioral_ihp.sv  SRAM wrapper around the IHP macro
 ```
@@ -93,3 +116,27 @@ The wrapper was checked against the behavioral model in simulation (Verilator, I
 In Yosys, the macro is loaded from its liberty file as a blackbox (`read_liberty -lib`) before reading the RTL. Check in `03_mapped_stat.rpt`: `RM_IHPSG13_1P_1024x64_c2_bm_bist` appears with 2 instances.
 
 Since an ASIC SRAM cannot be preloaded (`InitFile` is ignored), the firmware is loaded via SPI.
+
+## Clock cells (SPI)
+
+The SPI slave clocks its TX register with the inverted SPI clock: `spi_sclk_i` → `pulp_clock_inverter` → `pulp_clock_mux2` (selects the non-inverted clock in test mode). The generic versions in `modules/spi/deps/` are ordinary logic, so synthesis merged both into a single XNOR gate. In a clock path, a known cell with a known name is needed instead, so that timing constraints and clock tree synthesis can refer to it.
+
+`sources_asic.f` lists `cells/pulp_clock_inverter.sv` and `cells/pulp_clock_mux2.sv` instead: same module names and ports, but each instantiates a fixed IHP cell (`sg13g2_inv_2`, `sg13g2_mux2_2`) marked `(* keep *)`. In the netlist they appear as `u_axi_spi_slave.u_txreg.clk_inv_i.i_clk_inv` and `…clk_mux_i.i_clk_mux`.
+
+## Static timing analysis (pre-layout)
+
+`scripts/sta.tcl` reads the netlist, the liberty files of one corner (standard cells + SRAM macro) and `constraints/soc.sdc`, and writes the reports listed above. `run.sh` calls it once per corner:
+
+| Corner | Liberty | Use |
+|--------|---------|-----|
+| `typ`  | 1.20 V, 25 °C  | typical silicon (same as synthesis) |
+| `slow` | 1.08 V, 125 °C | slow silicon, low voltage, hot: worst case for setup |
+
+The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 100 MHz, `spi_sclk` 50 MHz, asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), driving cell and output load at the ports (no pads yet).
+
+Before place & route the numbers are estimates:
+
+- **no wires**: only cell delays and pin capacitances count (real wires add delay)
+- **ideal clocks**: no clock tree yet; the clock uncertainty in the SDC is the margin for it. Hold results are only meaningful after clock tree synthesis.
+- **no buffering**: nets with very high fanout (reset, tie cells, enables) are still driven by a single cell and show huge slews in `06_drv_violations.rpt`. Place & route inserts buffers there.
+

@@ -68,11 +68,15 @@ puts "========================================================"
 #   - SRAMs: the filelist selects sram/sram_behavioral_ihp.sv, a wrapper around
 #     the IHP SRAM macro. The macro is loaded first from its liberty as a
 #     blackbox (-lib: name and ports only), so slang can resolve it.
+#   - SPI clock inverter/mux: the filelist selects cells/pulp_clock_*.sv, which
+#     instantiate fixed IHP cells. So the IHP standard cells are loaded here
+#     too (as blackboxes: names and ports only).
 #   - slang flattens the design into one module (default). This allows
 #     constants (e.g. the address map) to propagate across module borders.
 #     With --keep-hierarchy the cell count roughly doubles.
 # -----------------------------------------------------------------------------
 
+yosys read_liberty -lib $lib
 yosys read_liberty -lib $sram_lib
 yosys read_slang -F $filelist -D SYNTHESIS --top $top
 yosys hierarchy -check -top $top
@@ -98,9 +102,9 @@ yosys write_verilog -noattr "$build_dir/synth/${top}_generic.v"
 #   - hilomap: constants -> tie cells, needed for place & route
 # -----------------------------------------------------------------------------
 
-# Load the IHP cells as blackboxes (-lib): Yosys then knows their names and
-# ports, so the netlist can instantiate them. The cell contents stay unknown.
-yosys read_liberty -lib $lib
+# The IHP cells are already loaded as blackboxes (step 1, read_liberty -lib):
+# Yosys knows their names and ports, so the netlist can instantiate them.
+# The mapping commands below read the liberty again for functions and timing.
 
 # Replace the generic flip-flops ($_DFF_*) with IHP flops from the liberty.
 # Yosys picks the cell whose ff() group fits (here: sg13g2_dfrbpq_1).

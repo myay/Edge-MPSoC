@@ -189,8 +189,9 @@ sram/sram_behavioral_ihp.sv
 ../../modules/spi/spi_slave_syncro.sv
 ../../modules/spi/spi_slave_tx.sv
 // other spi dependencies
-../../modules/spi/deps/pulp_clock_inverter.sv
-../../modules/spi/deps/pulp_clock_mux2.sv
+// fixed IHP clock cells instead of ../../modules/spi/deps/pulp_clock_{inverter,mux2}.sv
+cells/pulp_clock_inverter.sv
+cells/pulp_clock_mux2.sv
 ../../modules/spi/deps/dc_token_ring_fifo_din.v
 ../../modules/spi/deps/dc_token_ring_fifo_dout.v
 ../../modules/spi/deps/dc_token_ring.v
