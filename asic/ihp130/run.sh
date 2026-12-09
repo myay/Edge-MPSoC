@@ -6,19 +6,24 @@
 #   no argument  -> run all stages in order
 #   synth        -> Yosys synthesis (scripts/yosys_synth.tcl)
 #   sta          -> static timing analysis with OpenSTA (scripts/sta.tcl)
+#   floorplan    -> OpenROAD: die/core size, rows, tracks, SRAM macro placement
+#                   (scripts/or_floorplan.tcl)
 #
-# Later stages (floorplan, place, cts, route, gds) are added here as
-# further functions, each calling its own script in scripts/.
+# Later place & route stages (pdn, pins, place, cts, route) are added here as
+# further functions, each calling its own OpenROAD script in scripts/.
 #
 # Optional environment variables:
 #   YOSYS      Yosys executable          (default: yosys)
 #   STA        OpenSTA executable        (default: sta)
+#   OPENROAD   OpenROAD executable       (default: openroad)
 #   TOP        top-level module          (default: soc)
 #   BUILD_DIR  output directory          (default: <this dir>/build)
 #   PDK_ROOT   PDK install directory     (default: /opt/pdks)
 #   CLK_PERIOD_PS  target clock period   (default: 10000 = 100 MHz)
 #                  (synthesis only; STA takes the clocks from constraints/soc.sdc)
 #   STA_CORNERS    corners for STA       (default: "typ slow")
+#   DIE_SIZE       die edge length in um (default: 1800, floorplan)
+#   CORE_MARGIN    die-to-core margin um (default: 30, floorplan)
 # =============================================================================
 
 set -euo pipefail
@@ -35,9 +40,10 @@ export PDK_ROOT="${PDK_ROOT:-/opt/pdks}"
 export CLK_PERIOD_PS="${CLK_PERIOD_PS:-10000}"
 YOSYS="${YOSYS:-yosys}"
 STA="${STA:-sta}"
+OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta)
+ALL_STAGES=(synth sta floorplan)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -58,6 +64,18 @@ run_sta() {
          "${SCRIPT_DIR}/scripts/sta.tcl" \
          2>&1 | tee "${BUILD_DIR}/sta/${corner}/sta.log"
    done
+}
+
+# Every OpenROAD stage: one script, one checkpoint (build/pnr/<n>_<stage>.odb),
+# reports in build/pnr/reports/<n>_<stage>/, log in build/pnr/<stage>.log
+run_openroad() {
+   local stage="$1"
+   mkdir -p "${BUILD_DIR}/pnr"
+   # offscreen: allows layout images (save_image) without a display
+   QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+   "${OPENROAD}" -no_splash -exit \
+      "${SCRIPT_DIR}/scripts/or_${stage}.tcl" \
+      2>&1 | tee "${BUILD_DIR}/pnr/${stage}.log"
 }
 
 # -----------------------------------------------------------------------------
@@ -84,6 +102,7 @@ for stage in "${STAGES[@]}"; do
    case "${stage}" in
       synth) run_synth ;;
       sta)   run_sta ;;
+      floorplan) run_openroad floorplan ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]})"; exit 1 ;;
    esac
 done

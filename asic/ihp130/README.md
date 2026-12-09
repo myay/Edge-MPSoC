@@ -42,9 +42,10 @@ cd asic/ihp130
 ./run.sh            # all stages
 ./run.sh synth      # only Yosys synthesis
 ./run.sh sta        # only static timing analysis (needs the netlist from synth)
+./run.sh floorplan  # OpenROAD floorplan (needs the netlist from synth)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
 
 Results are written to `asic/ihp130/build/`:
 
@@ -64,6 +65,10 @@ Results are written to `asic/ihp130/build/`:
 | `build/sta/<corner>/04_hold_paths.rpt` | worst hold paths per clock |
 | `build/sta/<corner>/05_min_period.rpt` | minimum clock period / maximum frequency per clock |
 | `build/sta/<corner>/06_drv_violations.rpt` | max slew / capacitance / fanout violations |
+| `build/pnr/floorplan.log` | complete OpenROAD log of the floorplan stage |
+| `build/pnr/1_floorplan.odb` | checkpoint after the floorplan (input for the next stage) |
+| `build/pnr/reports/1_floorplan/area.rpt` | die / core area, macro and standard cell area, utilization |
+| `build/pnr/reports/1_floorplan/layout.png` | picture of the die |
 
 ## Flow steps
 
@@ -73,7 +78,8 @@ Results are written to `asic/ihp130/build/`:
 | 2. Generic synthesis (no PDK) | Yosys | done |
 | 3. Mapping to IHP standard cells | Yosys + liberty | done |
 | 4. Static timing analysis (pre-layout) | OpenSTA | done |
-| 5. Floorplan, placement, CTS, routing | OpenROAD | planned |
+| 5a. Floorplan | OpenROAD | done |
+| 5b. Power grid, pins, placement, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -89,6 +95,8 @@ asic/
 │   ├── scripts/
 │   │   ├── yosys_synth.tcl    Yosys steps
 │   │   ├── sta.tcl            OpenSTA steps
+│   │   ├── or_setup.tcl       OpenROAD: common settings, load/save checkpoints, reports
+│   │   ├── or_floorplan.tcl   OpenROAD: floorplan stage
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
 │   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
@@ -139,4 +147,70 @@ Before place & route the numbers are estimates:
 - **no wires**: only cell delays and pin capacitances count (real wires add delay)
 - **ideal clocks**: no clock tree yet; the clock uncertainty in the SDC is the margin for it. Hold results are only meaningful after clock tree synthesis.
 - **no buffering**: nets with very high fanout (reset, tie cells, enables) are still driven by a single cell and show huge slews in `06_drv_violations.rpt`. Place & route inserts buffers there.
+
+## Place & route (OpenROAD)
+
+Every place & route stage is its own OpenROAD script (`scripts/or_<stage>.tcl`) and its own `run.sh` stage. Each stage reads the checkpoint of the stage before (`build/pnr/<n>_<stage>.odb`), does one job, and writes its own checkpoint and reports. So every stage can be run, inspected and repeated on its own. Common settings (PDK files, loading/saving, reports) are in `scripts/or_setup.tcl`.
+
+To look at a checkpoint in the OpenROAD GUI:
+
+```bash
+openroad -gui
+# in the OpenROAD console:
+read_db build/pnr/1_floorplan.odb
+```
+
+### Stage 1: floorplan
+
+The floorplan decides the "map" of the chip before any standard cell is placed:
+
+1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm); the core is the inner area for cells, `CORE_MARGIN` (30 µm) away from the edge. The margin stays free for the power ring and pins.
+2. **Rows and tracks**: the core is filled with rows of `CoreSite` (0.48 × 3.78 µm, from the cell LEF): every standard cell is one row high. `make_tracks` creates the routing grid per metal layer from the tech LEF.
+3. **SRAM macros**: placed by hand, side by side at the top edge of the core. Orientation R0 puts their signal pins (bottom edge, Metal2) towards the standard cells. `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo).
+
+#### Routing tracks
+
+Tracks are the "lanes" for wires: a grid of parallel lines per metal layer. The router may only draw wires along these lines. Each layer has a preferred direction, and the directions alternate from layer to layer; a wire changes direction by going through a via to the next layer. `make_tracks` (without arguments) creates the tracks for every routing layer from the pitches in the tech LEF:
+
+| Layer | Direction | Wire width | Min. spacing | Track pitch |
+|-------|-----------|-----------:|-------------:|------------:|
+| Metal1 | horizontal | 0.16 µm | 0.18 µm | 0.42 µm |
+| Metal2 | vertical | 0.20 µm | 0.21 µm | 0.48 µm |
+| Metal3 | horizontal | 0.20 µm | 0.21 µm | 0.42 µm |
+| Metal4 | vertical | 0.20 µm | 0.21 µm | 0.48 µm |
+| Metal5 | horizontal | 0.20 µm | 0.21 µm | 0.42 µm |
+| TopMetal1 | vertical | 1.64 µm | 1.64 µm | 3.28 µm |
+| TopMetal2 | horizontal | 2.00 µm | 2.00 µm | 4.00 µm |
+
+How the pitch is chosen:
+
+- **At least wire width + minimum spacing** (Metal2–5: 0.20 + 0.21 = 0.41 µm), so wires on neighbouring tracks never violate the spacing rule. The pitch is chosen a bit larger (0.42 / 0.48 µm): vias need a landing pad that is wider than the wire, and a wire next to a via must still keep the spacing.
+- **Matching the standard cells**: the vertical pitch 0.48 µm is the width of one placement site, so cell pins line up with the vertical tracks; a cell row is 3.78 µm = 9 × 0.42 µm high, so every row holds exactly 9 horizontal tracks.
+- **Metal1 is a special case**: its minimum would allow 0.16 + 0.18 = 0.34 µm, but Metal1 is mostly used *inside* the standard cells (internal wiring, power rails). For routing between cells it uses the same grid as the other layers (0.42 / 0.48 µm), so all layers share one grid.
+
+Why tracks are needed:
+
+1. **Correct by construction**: wires on tracks keep the minimum spacing automatically; the router does not have to check every wire against every other wire.
+2. **Speed**: the router searches a grid (a graph) instead of continuous coordinates, which is fast even for 60,000 nets.
+3. **Reachable pins**: cell pins sit on track positions. The SRAM pins do not match the 0.48 µm grid (warning `MPL-0002`: 11 of 348 pins on a track), so the router reaches the others with short detours.
+
+#### Background: the metal stack
+
+The transistors are all in one plane at the bottom of the chip. Millions of connections between them cannot be drawn in one plane without crossing, so wires are stacked in several metal layers above the transistors, separated by insulator and connected by vias. More layers mean more routing space and smaller chips, but every layer costs extra masks and process steps.
+
+- **The number of layers** is decided by the foundry (IHP) when it defines the process. Some processes offer options (e.g. 4–8 layers) that the customer chooses and pays for; IHP SG13G2 has one fixed stack: 5 thin layers (Metal1–5) for signals and 2 thick top layers (TopMetal1/2) for power distribution and RF parts such as inductors (SG13G2 is a BiCMOS/RF process).
+- **Minimum width and spacing** are design rules from the foundry: limits of lithography and etching, yield, and reliability (current density, electromigration). They are in the design rule manual and are checked by DRC.
+- **Track pitch** is set by whoever builds the digital library and routing setup (here IHP, in the tech LEF): a routing grid that respects the design rules and fits the standard cell dimensions.
+
+Result (typ netlist):
+
+| | |
+|---|---|
+| Die / core area | 3.24 mm² / 3.02 mm² |
+| SRAM macros | 2 × 0.264 mm² |
+| Standard cells | 59,740, 1.09 mm² |
+| Utilization (all cells / core) | 54 % |
+| Utilization (standard cells / free core area) | 44 % |
+
+Around 40–60 % standard cell utilization leaves room for buffers (repair) and for the wires. Warning `MPL-0002` is expected (see routing tracks above).
 
