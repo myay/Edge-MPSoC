@@ -66,56 +66,96 @@ make_tracks
 #     macro and thus face the standard cells in the core below
 # -----------------------------------------------------------------------------
 
-# Find the macros: instances whose master is a block (not a standard cell)
+# --- 4a: find the macros ----------------------------------------------------
+# OpenROAD keeps the design in a database (OpenDB). Tcl talks to it through
+# objects with methods, written as [$object method].
+#   ord::get_db_block   the "block" = our design in the database
+#   $block getInsts     all instances (59,824 cells and macros)
+#   $inst getMaster     the library cell of an instance (e.g. sg13g2_nand2_1)
+#   $master isBlock     1 for a macro (LEF: CLASS BLOCK), 0 for a standard cell
 set block [ord::get_db_block]
-set macros {}
+set macro_names {}
 foreach inst [$block getInsts] {
-   if {[[$inst getMaster] isBlock]} { lappend macros $inst }
+   if {[[$inst getMaster] isBlock]} {
+      lappend macro_names [$inst getName]     ;# remember the instance name
+   }
 }
-set macros [lsort -command {apply {{a b} {string compare [$a getName] [$b getName]}}} $macros]
-puts "Macros found: [llength $macros]"
+# Sort by name, so the macros are always placed in the same order
+set macro_names [lsort $macro_names]
+puts "Macros found: [llength $macro_names]"
 
-# Positions must lie on the row/site grid of the core. The core origin was
-# snapped to this grid by initialize_floorplan (30 -> 30.24 um), so read it back.
-set dbu    [$block getDbUnitsPerMicron]
-set core   [$block getCoreArea]
-set core_x [expr {[$core xMin] / double($dbu)}]
-set core_y [expr {[$core yMin] / double($dbu)}]
-set core_top [expr {[$core yMax] / double($dbu)}]
-set site_w 0.48
-set row_h  3.78
+# --- 4b: read back the core position -----------------------------------------
+# The database stores coordinates as integers in database units (DBU):
+# here 1000 DBU = 1 um (tech LEF: DATABASE MICRONS 1000). Divide to get um.
+# The core origin was snapped by initialize_floorplan (30 -> 30.24 um),
+# so we read the real values instead of using CORE_MARGIN.
+set dbu      [$block getDbUnitsPerMicron]          ;# 1000
+set core     [$block getCoreArea]                  ;# rectangle of the core
+set core_x   [expr {[$core xMin] / double($dbu)}]  ;# left edge   (30.24 um)
+set core_y   [expr {[$core yMin] / double($dbu)}]  ;# bottom edge (30.24 um)
+set core_top [expr {[$core yMax] / double($dbu)}]  ;# top edge  (1769.04 um)
+
+# --- 4c: grid ----------------------------------------------------------------
+# A macro must sit on the grid of the rows: x on a multiple of the site width,
+# y on a multiple of the row height, both counted from the core origin.
+set site_w 0.48   ;# site width  (um)
+set row_h  3.78   ;# row height  (um)
+
+# snap: round a coordinate to the nearest grid point
+#   value  the wanted coordinate, origin  where the grid starts, step  grid size
+#   e.g. snap 50.0 30.24 0.48 -> 30.24 + round(19.76 / 0.48) * 0.48 = 50.40
 proc snap {value origin step} {
    expr {$origin + round(($value - $origin) / $step) * $step}
 }
 
-set macro_gap  60   ;# horizontal space between the macros (for routing)
-set macro_edge 20   ;# space to the core edge
-set x $core_x
-foreach inst $macros {
+# --- 4d: place the macros, left to right -------------------------------------
+set macro_edge 20   ;# distance to the core edge (um)
+set macro_gap  60   ;# horizontal space between the macros, for wires (um)
+
+set x [expr {$core_x + $macro_edge}]   ;# wanted left edge of the first macro
+foreach name $macro_names {
+   set inst   [$block findInst $name]
    set master [$inst getMaster]
-   set w [expr {[$master getWidth]  / double($dbu)}]   ;# database units -> um
+   # Macro size from its LEF (784.48 x 336.46 um), converted from DBU to um
+   set w [expr {[$master getWidth]  / double($dbu)}]
    set h [expr {[$master getHeight] / double($dbu)}]
-   set px [snap [expr {$x + $macro_edge}] $core_x $site_w]
+
+   # Lower left corner: x as wanted, y so that the top of the macro is
+   # macro_edge below the top of the core; both snapped to the grid
+   set px [snap $x                                   $core_x $site_w]
    set py [snap [expr {$core_top - $macro_edge - $h}] $core_y $row_h]
+
+   # Place the macro and lock it there (status LOCKED: placement will not
+   # move it).
+   # Orientation R0 = not rotated or mirrored: the signal pins stay on the
+   # bottom edge, facing the standard cells below.
    # place_macro shifts the macro slightly so that some of its pins line up
    # with the routing tracks (warning MPL-0002 is expected: the SRAM pin
    # spacing does not match the track pitch, the router handles that)
-   place_macro -macro_name [$inst getName] -location [list $px $py] -orientation R0
+   place_macro -macro_name $name -location [list $px $py] -orientation R0
+
    puts [format "  %-45s %s  at (%.2f, %.2f), %.2f x %.2f um" \
-            [$inst getName] [$master getName] $px $py $w $h]
-   set x [expr {$px + $w + $macro_gap - $macro_edge}]
+            $name [$master getName] $px $py $w $h]
+
+   # The next macro starts after this one plus the gap
+   set x [expr {$px + $w + $macro_gap}]
 }
 
-# Remove the rows below and around the macros (halo = keep-out ring),
-# so no standard cell is placed on or right next to a macro
+# --- 4e: keep the standard cells away from the macros -------------------------
+# The rows still run under the macros. cut_rows removes the row pieces that
+# overlap a macro, plus a 10 um keep-out ring around it (halo): space for the
+# wires to the macro pins and the macro power connections.
 cut_rows -halo_width_x 10 -halo_width_y 10
 
 # -----------------------------------------------------------------------------
 # Results
 # -----------------------------------------------------------------------------
 
+# Write the database to build/pnr/1_floorplan.odb (input for the next stage).
+# save_checkpoint and report_stage are defined in or_setup.tcl.
 save_checkpoint 1_floorplan
 
-# Area report (printed and written to file) and layout image
+# Area report (printed and written to build/pnr/reports/1_floorplan/area.rpt)
+# and layout image (layout.png)
 puts ""
 report_stage    1_floorplan
