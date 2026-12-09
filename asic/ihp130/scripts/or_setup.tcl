@@ -1,0 +1,139 @@
+# =============================================================================
+# Common setup for all OpenROAD stages (IHP SG13G2)
+#
+# Sourced at the start of every or_<stage>.tcl script. Defines:
+#   - settings and file paths (from run.sh via env, with defaults)
+#   - load_netlist:     read the synthesis netlist (first stage only)
+#   - load_checkpoint:  continue from the result of an earlier stage
+#   - save_checkpoint:  store the result of this stage
+#   - report_stage:     same short report after every stage
+#
+# Each stage reads the checkpoint (.odb) of the stage before and writes its
+# own. So every stage can be run, inspected and repeated on its own:
+#   build/pnr/1_floorplan.odb -> 2_... -> 3_... -> ...
+# =============================================================================
+
+set script_dir [file dirname [file normalize [info script]]]
+set flow_dir   [file normalize "$script_dir/.."]
+
+proc env_or {name default} {
+   if {[info exists ::env($name)]} { return $::env($name) }
+   return $default
+}
+
+set top        [env_or TOP       soc]
+set build_dir  [env_or BUILD_DIR "$flow_dir/build"]
+set pdk_root   [env_or PDK_ROOT  /opt/pdks]
+
+set netlist    "$build_dir/synth/${top}_netlist.v"
+set sdc        "$flow_dir/constraints/${top}.sdc"
+set pnr_dir    "$build_dir/pnr"
+file mkdir $pnr_dir
+
+# -----------------------------------------------------------------------------
+# PDK files
+#   LEF (Library Exchange Format): the physical view of the technology
+#     tech LEF:  metal layers, vias, routing pitches, the placement site
+#     cell LEF:  size and pin positions of every cell / macro (no transistors)
+#   Liberty: the timing view (same files as for STA, typical corner)
+# -----------------------------------------------------------------------------
+
+set libs_ref "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref"
+set tech_lef  "$libs_ref/sg13g2_stdcell/lef/sg13g2_tech.lef"
+set cell_lefs [list \
+   "$libs_ref/sg13g2_stdcell/lef/sg13g2_stdcell.lef" \
+   "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_1P_1024x64_c2_bm_bist.lef" \
+]
+set libs [list \
+   "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib" \
+   "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_typ_1p20V_25C.lib" \
+]
+foreach f [concat [list $tech_lef] $cell_lefs $libs [list $sdc]] {
+   if {![file exists $f]} { error "File not found: $f" }
+}
+
+# Placement site of the standard cells (from the cell LEF):
+# 0.48 um wide (one Metal2 track), 3.78 um high (one cell row)
+set site CoreSite
+
+# -----------------------------------------------------------------------------
+# Loading and saving
+# -----------------------------------------------------------------------------
+
+# First stage: start from the synthesis netlist
+proc load_netlist {} {
+   read_lef $::tech_lef
+   foreach lef $::cell_lefs { read_lef $lef }
+   foreach lib $::libs { read_liberty $lib }
+   if {![file exists $::netlist]} { error "Netlist not found: $::netlist (run synth first)" }
+   read_verilog $::netlist
+   link_design $::top
+   read_sdc $::sdc
+}
+
+# Later stages: continue from the checkpoint of an earlier stage.
+# The .odb contains LEF data, netlist and layout, but no timing data:
+# liberty and SDC are read again.
+proc load_checkpoint {name} {
+   set odb "$::pnr_dir/${name}.odb"
+   if {![file exists $odb]} { error "Checkpoint not found: $odb (run the previous stage first)" }
+   read_db $odb
+   foreach lib $::libs { read_liberty $lib }
+   read_sdc $::sdc
+}
+
+proc save_checkpoint {name} {
+   write_db "$::pnr_dir/${name}.odb"
+   puts "Checkpoint written: $::pnr_dir/${name}.odb"
+}
+
+# -----------------------------------------------------------------------------
+# Reports after every stage: build/pnr/reports/<stage>/
+# -----------------------------------------------------------------------------
+
+proc report_stage {name} {
+   set dir "$::pnr_dir/reports/$name"
+   file mkdir $dir
+
+   set block [ord::get_db_block]
+   set dbu   [$block getDbUnitsPerMicron]
+   set die   [$block getDieArea]
+   set core  [$block getCoreArea]
+
+   # Area: sum of the cell sizes from the LEF, split into standard cells and
+   # macros. Utilization = how much of the core area the cells cover.
+   set std_area 0.0; set std_count 0
+   set mac_area 0.0; set mac_count 0
+   foreach inst [$block getInsts] {
+      set m [$inst getMaster]
+      set a [expr {double([$m getWidth]) * [$m getHeight] / $dbu / $dbu}]
+      if {[$m isBlock]} {
+         set mac_area [expr {$mac_area + $a}]; incr mac_count
+      } else {
+         set std_area [expr {$std_area + $a}]; incr std_count
+      }
+   }
+   set die_area  [expr {double([$die dx])  * [$die dy]  / $dbu / $dbu}]
+   set core_area [expr {double([$core dx]) * [$core dy] / $dbu / $dbu}]
+   set free_area [expr {$core_area - $mac_area}]
+
+   set f [open "$dir/area.rpt" w]
+   puts $f "Stage: $name"
+   puts $f [format "Die area:              %12.0f um2  (%.3f mm2)" $die_area  [expr {$die_area / 1e6}]]
+   puts $f [format "Core area:             %12.0f um2  (%.3f mm2)" $core_area [expr {$core_area / 1e6}]]
+   puts $f [format "Macros:        %6d  %12.0f um2" $mac_count $mac_area]
+   puts $f [format "Standard cells:%6d  %12.0f um2" $std_count $std_area]
+   puts $f [format "Utilization (all cells / core):          %5.1f %%" [expr {100 * ($mac_area + $std_area) / $core_area}]]
+   puts $f [format "Utilization (std cells / core - macros): %5.1f %%" [expr {100 * $std_area / $free_area}]]
+   close $f
+   set f [open "$dir/area.rpt"]; puts -nonewline [read $f]; close $f
+
+   # Picture of the whole die (needs OpenROAD with GUI support; skipped otherwise)
+   set area  [list [expr {[$die xMin] / double($dbu)}] [expr {[$die yMin] / double($dbu)}] \
+                   [expr {[$die xMax] / double($dbu)}] [expr {[$die yMax] / double($dbu)}]]
+   if {[catch {save_image -area $area -width 1200 "$dir/layout.png"} err]} {
+      puts "Note: no layout image ($err)"
+   } else {
+      puts "Layout image:  $dir/layout.png"
+   }
+}
