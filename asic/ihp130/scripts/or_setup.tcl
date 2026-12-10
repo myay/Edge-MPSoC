@@ -91,6 +91,37 @@ proc save_checkpoint {name} {
 # Reports after every stage: build/pnr/reports/<stage>/
 # -----------------------------------------------------------------------------
 
+# Wire estimates for timing before routing (stages place, repair, cts):
+# every wire's length comes from the cell positions, its resistance and
+# capacitance per um from a typical routing layer in the tech LEF.
+# Signals: Metal3, clock: Metal5 (clock nets are routed on higher layers).
+proc estimate_wires {} {
+   set_wire_rc -signal -layer Metal3
+   set_wire_rc -clock  -layer Metal5
+   estimate_parasitics -placement
+}
+
+# Timing summary (typical corner) of a stage: timing.rpt (printed),
+# setup_paths.rpt (worst paths, stage by stage), drv_violations.rpt
+# (max slew / capacitance / fanout)
+proc report_timing_stage {name title} {
+   set dir "$::pnr_dir/reports/$name"
+   file mkdir $dir
+   set f [open "$dir/timing.rpt" w]
+   puts $f "Timing $title (typical corner)"
+   puts $f [format "worst slack max (setup): %10.3f ns" [sta::worst_slack -max]]
+   puts $f [format "worst slack min (hold):  %10.3f ns" [sta::worst_slack -min]]
+   puts $f [format "tns max:                 %10.3f ns" [sta::total_negative_slack -max]]
+   puts $f [format "max slew violations:     %10d"    [sta::max_slew_violation_count]]
+   puts $f [format "max cap violations:      %10d"    [sta::max_capacitance_violation_count]]
+   close $f
+   report_checks -path_delay max -group_path_count 3 -format full_clock_expanded \
+      -fields {fanout cap slew} -digits 3 > "$dir/setup_paths.rpt"
+   report_check_types -max_slew -max_capacitance -max_fanout -violators \
+      > "$dir/drv_violations.rpt"
+   set f [open "$dir/timing.rpt"]; puts -nonewline [read $f]; close $f
+}
+
 proc report_stage {name} {
    set dir "$::pnr_dir/reports/$name"
    file mkdir $dir
