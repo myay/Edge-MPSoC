@@ -63,23 +63,11 @@ check_placement -verbose
 #   Now the distance between connected cells is known: estimate_parasitics
 #   estimates every wire (length from the placement, resistance and
 #   capacitance per um of a typical routing layer from the tech LEF).
-#   Signals: Metal3, clock: Metal5 (clock nets are routed on higher layers).
+#   (estimate_wires and report_timing_stage: see or_setup.tcl)
 # -----------------------------------------------------------------------------
 
-set_wire_rc -signal -layer Metal3
-set_wire_rc -clock  -layer Metal5
-estimate_parasitics -placement
-
-set f [open "$dir/timing.rpt" w]
-puts $f "Timing after placement (typical corner, estimated wires)"
-puts $f [format "worst slack max (setup): %8.3f ns" [sta::worst_slack -max]]
-puts $f [format "worst slack min (hold):  %8.3f ns" [sta::worst_slack -min]]
-puts $f [format "tns max:                 %8.3f ns" [sta::total_negative_slack -max]]
-close $f
-report_checks -path_delay max -group_path_count 3 -format full_clock_expanded \
-   -fields {fanout cap slew} -digits 3 > "$dir/setup_paths.rpt"
-report_check_types -max_slew -max_capacitance -max_fanout -violators \
-   > "$dir/drv_violations.rpt"
+estimate_wires
+report_timing_stage 4_place "after placement, estimated wires"
 
 # -----------------------------------------------------------------------------
 # Step 4: IR drop (voltage drop in the power grid)
@@ -100,5 +88,4 @@ foreach net {VDD VSS} {
 
 save_checkpoint 4_place
 puts ""
-set f [open "$dir/timing.rpt"]; puts -nonewline [read $f]; close $f
 report_stage    4_place

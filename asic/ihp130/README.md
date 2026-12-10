@@ -46,6 +46,7 @@ cd asic/ihp130
 ./run.sh pdn        # OpenROAD power grid (needs the floorplan)
 ./run.sh pins       # OpenROAD I/O pins (needs the power grid)
 ./run.sh place      # OpenROAD placement (needs the pins)
+./run.sh repair     # OpenROAD repair_design (needs the placement)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
@@ -86,6 +87,10 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/reports/4_place/drv_violations.rpt` | max slew / capacitance / fanout violations |
 | `build/pnr/reports/4_place/ir_VDD.csv`, `ir_VSS.csv` | voltage at every node of the power grid |
 | `build/pnr/reports/4_place/layout.png` | picture of the die with the placed cells |
+| `build/pnr/repair.log` | complete OpenROAD log of the repair stage |
+| `build/pnr/5_repair.odb` | checkpoint after repair |
+| `build/pnr/reports/5_repair_before/` | timing reports before repair (same as after placement) |
+| `build/pnr/reports/5_repair/timing.rpt`, `setup_paths.rpt`, `drv_violations.rpt` | timing and violations after repair |
 
 ## Flow steps
 
@@ -99,7 +104,8 @@ Results are written to `asic/ihp130/build/`:
 | 5b. Power grid | OpenROAD | done |
 | 5c. I/O pins | OpenROAD | done |
 | 5d. Placement | OpenROAD | done |
-| 5e. Repair, CTS, routing | OpenROAD | planned |
+| 5e. Repair (max slew / cap / fanout) | OpenROAD | done |
+| 5f. CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -120,6 +126,7 @@ asic/
 │   │   ├── or_pdn.tcl         OpenROAD: power grid stage
 │   │   ├── or_pins.tcl        OpenROAD: I/O pin stage
 │   │   ├── or_place.tcl       OpenROAD: placement stage
+│   │   ├── or_repair.tcl      OpenROAD: repair stage
 │   │   ├── or_modules.tcl     OpenROAD GUI helper: colour cells by module
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
@@ -327,5 +334,31 @@ Results:
 - **The cells cluster at the top**, near the SRAMs and the pins; the bottom of the core stays empty: the die is larger than this design needs.
 
 To see the IR drop map: open `4_place` in the GUI, run `analyze_power_grid -net VDD` in the console (after `set_pdnsim_net_voltage -net VDD -voltage 1.2`), then *Heat Maps → IR Drop*.
+
+### Stage 5: repair (repair)
+
+After placement some outputs drive hundreds of loads spread over the die. Every cell output has electrical limits from the liberty file: max capacitance (load it may drive), max slew (how slow its edges may become) and max fanout. `scripts/or_repair.tcl` fixes them (ORFS `3_4_place_resized`):
+
+1. **Timing before repair** (`reports/5_repair_before/`), with estimated wires.
+2. **`buffer_ports`**: a buffer behind every input port and in front of every output port. Nets driven directly by a port (e.g. `rst_ni` → thousands of flip-flops) are otherwise not repaired.
+3. **`repair_tie_fanout`**: synthesis created one tie-high and one tie-low cell for the whole chip. Every constant input now gets its own tie cell next to it.
+4. **`repair_design`**: buffer trees on nets with too many or too distant loads, stronger cells where needed.
+5. **Detailed placement again** (the new cells need legal positions), then timing again.
+
+Results (typical corner, estimated wires):
+
+| | After placement | After repair |
+|---|---|---|
+| Worst setup slack | −63.6 ns | **−3.26 ns** |
+| Total negative slack | −232,625 ns | −886 ns |
+| Max slew / max cap violations | 48,303 / 263 | 3 / 0 |
+| Worst hold slack | −0.57 ns | −0.56 ns (fixed after CTS) |
+| Standard cells | 59,740 | 79,044 |
+| Std cell utilization (core − macros) | 43.8 % | 49.5 % |
+
+- **9,391 buffers in 1,109 nets**: the high-fanout nets are now buffer trees (each buffer drives at most about 8 loads).
+- **9,902 tie cells** (+6 % cell area): the IHP library has no flip-flop without reset, so synthesis uses reset flip-flops with `RESET_B` tied to 1 for the 9,616 registers without reset. Each of them now has its own tie-high cell.
+- **The worst path is now real logic**: about 60 logic cells and 16 buffers in a row (12.9 ns), no more single slow stages. Fixing it is the job of `repair_timing` (after CTS) or of the RTL (pipelining).
+- **Remaining 3 slew violations**: three SRAM data inputs, 0.02 ns over the SRAM's tight 0.48 ns limit.
 
 

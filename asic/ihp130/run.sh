@@ -14,6 +14,8 @@
 #                   the die edge close to their logic (scripts/or_pins.tcl)
 #   place        -> OpenROAD: global + detailed placement, timing with
 #                   estimated wires, IR drop (scripts/or_place.tcl)
+#   repair       -> OpenROAD: fix max slew / capacitance / fanout with buffers
+#                   and resizing (scripts/or_repair.tcl)
 #
 # Later place & route stages (pins, place, cts, route) are added here as
 # further functions, each calling its own OpenROAD script in scripts/.
@@ -49,7 +51,7 @@ STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan pdn pins place)
+ALL_STAGES=(synth sta floorplan pdn pins place repair)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -112,6 +114,7 @@ for stage in "${STAGES[@]}"; do
       pdn)       run_openroad pdn ;;
       pins)      run_openroad pins ;;
       place)     run_openroad place ;;
+      repair)    run_openroad repair ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]})"; exit 1 ;;
    esac
 done
