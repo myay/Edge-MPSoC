@@ -19,6 +19,12 @@
 #      (cells on the same nets), repeated a few rounds
 # This is an approximation: cells at module borders may land in the wrong
 # group. Exact module information would need a hierarchical netlist.
+#
+# Later checkpoints (repair, CTS, route): new buffers get generic names too,
+# but sit on the nets they buffer, so steps 1 and 2 assign them to the module
+# they serve. Two groups belong to no module and are listed separately:
+#   (clock tree)      cells driving a clock net (CTS buffers)
+#   (physical only)   cells without signal pins (filler, decap)
 # =============================================================================
 
 set block [ord::get_db_block]
@@ -65,6 +71,18 @@ foreach inst [$block getInsts] {
       regexp {^([A-Za-z0-9_]+)\.} $name -> module($name)
       continue
    }
+   # Cells added by the flow (later stages) that belong to no module:
+   #   no signal pin connected (filler, decap, tap cells) -> (physical only)
+   #   output drives a clock net (CTS buffers)            -> (clock tree)
+   set has_signal 0; set drives_clock 0
+   foreach it [$inst getITerms] {
+      set n [$it getNet]
+      if {$n eq "NULL" || [$n isSpecial]} continue
+      set has_signal 1
+      if {[$it isOutputSignal] && [$n getSigType] eq "CLOCK"} { set drives_clock 1 }
+   }
+   if {!$has_signal}  { set module($name) "(physical only)"; continue }
+   if {$drives_clock} { set module($name) "(clock tree)";    continue }
    set labels {}
    foreach n [inst_nets $inst] { lappend labels [net_module $n] }
    set m [majority $labels]
@@ -122,7 +140,7 @@ if {![gui::enabled]} {
    foreach name [array names module] { lappend members($module($name)) $name }
    set group 0
    foreach m $mods {
-      if {$m eq "(unknown)" || $group > 7} continue
+      if {[string index $m 0] eq "(" || $group > 7} continue
       puts "Highlight group $group: $m"
       foreach name $members($m) { gui::highlight_inst $name $group }
       incr group
