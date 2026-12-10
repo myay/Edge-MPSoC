@@ -10,6 +10,8 @@
 #                   (scripts/or_floorplan.tcl)
 #   pdn          -> OpenROAD: power grid (ring, stripes, rails, SRAM connection)
 #                   (scripts/or_pdn.tcl)
+#   pins         -> OpenROAD: rough placement without pins, then I/O pins on
+#                   the die edge close to their logic (scripts/or_pins.tcl)
 #
 # Later place & route stages (pins, place, cts, route) are added here as
 # further functions, each calling its own OpenROAD script in scripts/.
@@ -45,7 +47,7 @@ STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan pdn)
+ALL_STAGES=(synth sta floorplan pdn pins)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -106,6 +108,7 @@ for stage in "${STAGES[@]}"; do
       sta)   run_sta ;;
       floorplan) run_openroad floorplan ;;
       pdn)       run_openroad pdn ;;
+      pins)      run_openroad pins ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]})"; exit 1 ;;
    esac
 done
