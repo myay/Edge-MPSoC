@@ -44,6 +44,7 @@ cd asic/ihp130
 ./run.sh sta        # only static timing analysis (needs the netlist from synth)
 ./run.sh floorplan  # OpenROAD floorplan (needs the netlist from synth)
 ./run.sh pdn        # OpenROAD power grid (needs the floorplan)
+./run.sh pins       # OpenROAD I/O pins (needs the power grid)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
@@ -73,6 +74,10 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/pdn.log` | complete OpenROAD log of the power grid stage |
 | `build/pnr/2_pdn.odb` | checkpoint after the power grid |
 | `build/pnr/reports/2_pdn/layout.png` | picture of the die with the power grid |
+| `build/pnr/pins.log` | complete OpenROAD log of the pins stage |
+| `build/pnr/3_pins.odb` | checkpoint after the pins |
+| `build/pnr/reports/3_pins/pins.rpt` | every signal pin: edge, layer, position |
+| `build/pnr/reports/3_pins/layout.png` | picture of the die after the rough placement |
 
 ## Flow steps
 
@@ -84,7 +89,8 @@ Results are written to `asic/ihp130/build/`:
 | 4. Static timing analysis (pre-layout) | OpenSTA | done |
 | 5a. Floorplan | OpenROAD | done |
 | 5b. Power grid | OpenROAD | done |
-| 5c. Pins, placement, CTS, routing | OpenROAD | planned |
+| 5c. I/O pins | OpenROAD | done |
+| 5d. Placement, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -103,6 +109,7 @@ asic/
 │   │   ├── or_setup.tcl       OpenROAD: common settings, load/save checkpoints, reports
 │   │   ├── or_floorplan.tcl   OpenROAD: floorplan stage
 │   │   ├── or_pdn.tcl         OpenROAD: power grid stage
+│   │   ├── or_pins.tcl        OpenROAD: I/O pin stage
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
 │   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
@@ -241,4 +248,27 @@ Steps in `scripts/or_pdn.tcl`:
 5. **`check_power_grid`**: every shape of VDD/VSS must be connected to the pins.
 
 Result: all shapes connected; about 4,300 via stacks per net from the Metal1 rails to TopMetal1, and 680 (VDD) / 544 (VSS) via stacks into the SRAMs. The stripe pitch is a trade-off: more stripes mean less voltage drop (IR drop), but take routing space away from the signal wires.
+
+### Stage 3: I/O pins (pins)
+
+Places the 16 signal ports of the SoC (clock, reset, test mode, SPI, trap) on the die edge. A pin is a small metal shape at the edge where a signal enters or leaves (later: where the wire to the pad ring connects).
+
+Chicken-and-egg problem: good pin positions need the positions of the connected cells, and placement needs the pin positions. Solved like OpenROAD-flow-scripts (ORFS stages `3_1_place_gp_skip_io` and `3_2_place_iop`):
+
+1. **No pins along the SRAMs**: the top edge above each SRAM (plus halo) is excluded; the SRAMs block Metal1–4 there.
+2. **`global_placement -skip_io`**: a rough placement that ignores the pins. Now we know roughly where the logic of each port is. (Only a first guess: cells still overlap; the placement stage places everything again.)
+3. **`place_pins`**: every pin on the edge, close to its cells. Layer by preferred direction: Metal3 (horizontal) on the left/right edge, Metal2 (vertical) on the top/bottom edge, on the routing tracks, at least 2 tracks apart.
+4. Report `pins.rpt`: edge, layer and position of every pin.
+
+Result (sum of the I/O wire lengths 15.4 mm):
+
+| Pins | Edge | Where |
+|------|------|-------|
+| `spi_sclk_i`, `spi_cs_i`, `spi_sdo0..3_o` | top | in the 40 µm gap between the two SRAMs |
+| `spi_sdi0..3_i`, `spi_mode_o[1:0]`, `test_mode_i` | left | y ≈ 1140–1350 µm |
+| `clk_i`, `rst_ni` | right | y ≈ 338 µm |
+| `cpu_trap_o` | bottom | x ≈ 852 µm |
+
+Without a pad ring these positions are provisional: later, the pins follow the order of the pads on all four edges.
+
 
