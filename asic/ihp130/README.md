@@ -120,6 +120,7 @@ asic/
 │   │   ├── or_pdn.tcl         OpenROAD: power grid stage
 │   │   ├── or_pins.tcl        OpenROAD: I/O pin stage
 │   │   ├── or_place.tcl       OpenROAD: placement stage
+│   │   ├── or_modules.tcl     OpenROAD GUI helper: colour cells by module
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
 │   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
@@ -201,6 +202,8 @@ Useful in the GUI:
 | details of an object (net, layer, position) | click it, see the *Inspector* panel |
 | highlight a whole net | `gui::highlight_net VDD`, remove with `gui::clear_highlights` |
 | measure a distance | `k`, then click two points |
+
+To see which cells belong to which top-level module (NPU, PicoRV32, crossbar, ...), load a placed checkpoint and run `source scripts/or_modules.tcl` in the console (takes about 1.5 minutes). Every module gets its own highlight colour, and a table with cells and area per module is printed and written to `build/pnr/reports/modules.rpt`. Synthesis flattens the design, so the module of each cell is reconstructed from the hierarchical net names (an approximation at module borders).
 
 ### Stage 1: floorplan
 
