@@ -45,6 +45,7 @@ cd asic/ihp130
 ./run.sh floorplan  # OpenROAD floorplan (needs the netlist from synth)
 ./run.sh pdn        # OpenROAD power grid (needs the floorplan)
 ./run.sh pins       # OpenROAD I/O pins (needs the power grid)
+./run.sh place      # OpenROAD placement (needs the pins)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
@@ -78,6 +79,13 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/3_pins.odb` | checkpoint after the pins |
 | `build/pnr/reports/3_pins/pins.rpt` | every signal pin: edge, layer, position |
 | `build/pnr/reports/3_pins/layout.png` | picture of the die after the rough placement |
+| `build/pnr/place.log` | complete OpenROAD log of the placement stage |
+| `build/pnr/4_place.odb` | checkpoint after placement |
+| `build/pnr/reports/4_place/timing.rpt` | worst setup/hold slack and TNS with estimated wires |
+| `build/pnr/reports/4_place/setup_paths.rpt` | worst setup paths per clock, stage by stage |
+| `build/pnr/reports/4_place/drv_violations.rpt` | max slew / capacitance / fanout violations |
+| `build/pnr/reports/4_place/ir_VDD.csv`, `ir_VSS.csv` | voltage at every node of the power grid |
+| `build/pnr/reports/4_place/layout.png` | picture of the die with the placed cells |
 
 ## Flow steps
 
@@ -90,7 +98,8 @@ Results are written to `asic/ihp130/build/`:
 | 5a. Floorplan | OpenROAD | done |
 | 5b. Power grid | OpenROAD | done |
 | 5c. I/O pins | OpenROAD | done |
-| 5d. Placement, CTS, routing | OpenROAD | planned |
+| 5d. Placement | OpenROAD | done |
+| 5e. Repair, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -110,6 +119,7 @@ asic/
 │   │   ├── or_floorplan.tcl   OpenROAD: floorplan stage
 │   │   ├── or_pdn.tcl         OpenROAD: power grid stage
 │   │   ├── or_pins.tcl        OpenROAD: I/O pin stage
+│   │   ├── or_place.tcl       OpenROAD: placement stage
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
 │   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
@@ -289,5 +299,30 @@ Result (sum of the I/O wire lengths 15.4 mm):
 | `cpu_trap_o` | bottom | x ≈ 852 µm |
 
 Without a pad ring these positions are provisional: later, the pins follow the order of the pads on all four edges.
+
+### Stage 4: placement (place)
+
+Every standard cell gets its final position, in two steps (ORFS `3_3_place_gp` and `3_5_place_dp`):
+
+1. **Global placement** (`global_placement`): where roughly? Same algorithm as the helper placement in the pins stage, now with the pins fixed: wires pull connected cells together, density pushes crowded cells apart (target density 0.7: free space for wires and for buffers added later).
+2. **Detailed placement** (`detailed_placement`, `optimize_mirroring`): exactly where? Every cell moves as little as possible to a legal position: inside a row, on a site, no overlaps, in the row's orientation. Now the cells' VDD/VSS pins touch the rails. `check_placement` confirms it.
+3. **Timing with estimated wires**: `estimate_parasitics -placement` estimates every wire from the cell positions (resistance and capacitance per µm of Metal3 for signals, Metal5 for clocks, from the tech LEF), then STA runs again.
+4. **IR drop** (`analyze_power_grid`): the voltage at every node of the power grid, with the cells' power from STA (default switching activity).
+
+Results:
+
+| | Value |
+|---|---|
+| Legalization | all 59,740 cells placed; average move 2.9 µm, max 12.4 µm |
+| Wire length (HPWL) | 1.56 m after global placement, 1.69 m after legalization and mirroring |
+| Setup slack (typ) | −63.6 ns (pre-layout STA: −34.4 ns) |
+| Hold slack (typ) | −0.57 ns (no clock tree yet) |
+| IR drop VDD / VSS | 4.7 mV / 4.1 mV worst case (0.39 % / 0.34 % of 1.2 V), total power 110 mW |
+
+- **Timing got worse**: the wires add capacitance. The worst path starts at a flip-flop driving 1101 loads (15.2 ns) and a NOR gate driving 560 loads (54.6 ns). The repair stage (buffer trees) fixes this.
+- **IR drop is far below the usual 5 % limit**: the power grid is stronger than needed; fewer stripes would leave more room for signal wires. (The power estimate uses default switching activity.)
+- **The cells cluster at the top**, near the SRAMs and the pins; the bottom of the core stays empty: the die is larger than this design needs.
+
+To see the IR drop map: open `4_place` in the GUI, run `analyze_power_grid -net VDD` in the console (after `set_pdnsim_net_voltage -net VDD -voltage 1.2`), then *Heat Maps → IR Drop*.
 
 
