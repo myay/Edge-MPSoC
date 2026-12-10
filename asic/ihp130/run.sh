@@ -8,8 +8,10 @@
 #   sta          -> static timing analysis with OpenSTA (scripts/sta.tcl)
 #   floorplan    -> OpenROAD: die/core size, rows, tracks, SRAM macro placement
 #                   (scripts/or_floorplan.tcl)
+#   pdn          -> OpenROAD: power grid (ring, stripes, rails, SRAM connection)
+#                   (scripts/or_pdn.tcl)
 #
-# Later place & route stages (pdn, pins, place, cts, route) are added here as
+# Later place & route stages (pins, place, cts, route) are added here as
 # further functions, each calling its own OpenROAD script in scripts/.
 #
 # Optional environment variables:
@@ -43,7 +45,7 @@ STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan)
+ALL_STAGES=(synth sta floorplan pdn)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -103,6 +105,7 @@ for stage in "${STAGES[@]}"; do
       synth) run_synth ;;
       sta)   run_sta ;;
       floorplan) run_openroad floorplan ;;
+      pdn)       run_openroad pdn ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]})"; exit 1 ;;
    esac
 done
