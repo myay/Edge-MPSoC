@@ -109,7 +109,11 @@ proc snap {value origin step} {
 }
 
 # --- 4d: place the macros, left to right -------------------------------------
-set macro_edge 20   ;# distance to the core edge (um)
+# Distance to the core edge = the halo width below (10 um): the keep-out ring
+# then reaches exactly to the core edge. With a larger distance, narrow strips
+# of rows would remain between macro and core edge, too narrow for a power
+# stripe (the power grid stage fails there: PDN-0179).
+set macro_edge 10   ;# distance to the core edge (um)
 set macro_gap  60   ;# horizontal space between the macros, for wires (um)
 
 set x [expr {$core_x + $macro_edge}]   ;# wanted left edge of the first macro

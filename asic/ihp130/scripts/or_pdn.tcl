@@ -1,0 +1,125 @@
+# =============================================================================
+# Place & route, stage 2: power distribution network (OpenROAD, pdngen)
+#
+# Called by run.sh. Standalone:
+#   openroad -no_splash -exit asic/ihp130/scripts/or_pdn.tcl
+#
+# Input:  build/pnr/1_floorplan.odb
+# Output: build/pnr/2_pdn.odb + reports in build/pnr/reports/2_pdn/
+#
+# Every cell needs VDD and VSS. Power comes in from outside and travels down
+# through the metal stack to the transistors:
+#
+#   ring around the core     TopMetal1 + TopMetal2 (thick, low resistance)
+#     -> stripes             TopMetal1 (vertical) + TopMetal2 (horizontal)
+#       -> via stacks        down through Metal5 ... Metal2
+#         -> rails           Metal1, along every cell row (the cells touch them)
+#   SRAM macros: their power pins are vertical Metal4 stripes; the TopMetal2
+#   stripes cross them and connect down to them with via stacks.
+#
+# The grid is built before placement, so the cells are later placed into rows
+# that already have power.
+# =============================================================================
+
+source [file join [file dirname [info script]] or_setup.tcl]
+
+puts "========================================================"
+puts " Power distribution network (OpenROAD pdngen)"
+puts "========================================================"
+
+load_checkpoint 1_floorplan
+
+# -----------------------------------------------------------------------------
+# Step 1: logical connection of the power pins
+#   The netlist from synthesis has no power nets: Yosys only connects signals.
+#   global_connect connects every power pin to a net, by pin name:
+#     standard cells: VDD, VSS
+#     SRAM macro:     VDD!, VSS! (periphery), VDDARRAY! (memory array)
+#   VDDARRAY! is supplied with the same 1.2 V as the rest, so it joins VDD.
+# -----------------------------------------------------------------------------
+
+add_global_connection -net VDD -pin_pattern {^VDD$}       -power
+add_global_connection -net VDD -pin_pattern {^VDD!$}      -power
+add_global_connection -net VDD -pin_pattern {^VDDARRAY!$} -power
+add_global_connection -net VSS -pin_pattern {^VSS$}       -ground
+add_global_connection -net VSS -pin_pattern {^VSS!$}      -ground
+global_connect
+
+# One voltage domain for the whole core: power net VDD, ground net VSS
+set_voltage_domain -name CORE -power VDD -ground VSS
+
+# -----------------------------------------------------------------------------
+# Step 2: the core grid (rings, stripes, rails)
+#   Widths, pitches and offsets in um. Constraints from the tech LEF:
+#     Metal1:    the cell rails are 0.44 um wide, one per row boundary
+#     TopMetal1: min. width 1.64 um (vertical)
+#     TopMetal2: min. width 2.00 um (horizontal)
+#   The stripe pitch (75.6 um = 20 rows) is a trade-off: more stripes give
+#   less voltage drop, but take routing space away from signals.
+# -----------------------------------------------------------------------------
+
+# -pins: the ring and stripes on the top layers become the power pins of the
+# design: the place where power enters (later: connection to the pad ring).
+# Without pins, the checks below have no starting point.
+define_pdn_grid -name core -voltage_domains CORE -pins {TopMetal1 TopMetal2}
+
+# Ring around the core, in the free margin between die and core (30 um):
+# two rings (VDD and VSS), each 5 um wide, 2 um apart, 4.5 um from the core
+add_pdn_ring -grid core -layers {TopMetal1 TopMetal2} \
+   -widths 5.0 -spacings 2.0 -core_offsets 4.5
+
+# Rails: Metal1 along the rows, on top of the VDD/VSS pins of the cells
+# (-followpins: follow the row boundaries)
+add_pdn_stripe -grid core -layer Metal1 -width 0.44 -followpins
+
+# Stripes across the core, VDD and VSS alternating, connected to the ring
+add_pdn_stripe -grid core -layer TopMetal1 -width 2.2 -pitch 75.6 -offset 13.6 \
+   -extend_to_core_ring
+add_pdn_stripe -grid core -layer TopMetal2 -width 2.2 -pitch 75.6 -offset 13.6 \
+   -extend_to_core_ring
+
+# Vias where layers cross:
+#   Metal1 rails <-> TopMetal1 stripes: a via stack through Metal2 ... Metal5
+#   TopMetal1 <-> TopMetal2: stripes to stripes (and to the ring)
+add_pdn_connect -grid core -layers {Metal1 TopMetal1}
+add_pdn_connect -grid core -layers {TopMetal1 TopMetal2}
+
+# -----------------------------------------------------------------------------
+# Step 3: the SRAM macros
+#   A macro grid for every SRAM instance: no new stripes, only via stacks from
+#   the TopMetal2 stripes above the macro down to its Metal4 power pins.
+# -----------------------------------------------------------------------------
+
+define_pdn_grid -name sram -macro -cells RM_IHPSG13_1P_1024x64_c2_bm_bist \
+   -voltage_domains CORE -grid_over_boundary
+add_pdn_connect -grid sram -layers {Metal4 TopMetal2}
+
+# -----------------------------------------------------------------------------
+# Step 4: build the grid
+# -----------------------------------------------------------------------------
+
+pdngen
+
+# -----------------------------------------------------------------------------
+# Step 5: check
+#   check_power_grid: is every power pin connected to the grid? A pin without
+#   connection would be a cell (or macro) without power.
+# -----------------------------------------------------------------------------
+
+set dir "$pnr_dir/reports/2_pdn"
+file mkdir $dir
+foreach net {VDD VSS} {
+   if {[catch {check_power_grid -net $net -error_file "$dir/check_$net.rpt"} err]} {
+      puts "check_power_grid $net: $err"
+   } else {
+      puts "check_power_grid $net: OK"
+   }
+}
+
+# -----------------------------------------------------------------------------
+# Results
+# -----------------------------------------------------------------------------
+
+save_checkpoint 2_pdn
+puts ""
+report_stage    2_pdn

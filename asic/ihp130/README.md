@@ -43,6 +43,7 @@ cd asic/ihp130
 ./run.sh synth      # only Yosys synthesis
 ./run.sh sta        # only static timing analysis (needs the netlist from synth)
 ./run.sh floorplan  # OpenROAD floorplan (needs the netlist from synth)
+./run.sh pdn        # OpenROAD power grid (needs the floorplan)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
@@ -69,6 +70,9 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/1_floorplan.odb` | checkpoint after the floorplan (input for the next stage) |
 | `build/pnr/reports/1_floorplan/area.rpt` | die / core area, macro and standard cell area, utilization |
 | `build/pnr/reports/1_floorplan/layout.png` | picture of the die |
+| `build/pnr/pdn.log` | complete OpenROAD log of the power grid stage |
+| `build/pnr/2_pdn.odb` | checkpoint after the power grid |
+| `build/pnr/reports/2_pdn/layout.png` | picture of the die with the power grid |
 
 ## Flow steps
 
@@ -79,7 +83,8 @@ Results are written to `asic/ihp130/build/`:
 | 3. Mapping to IHP standard cells | Yosys + liberty | done |
 | 4. Static timing analysis (pre-layout) | OpenSTA | done |
 | 5a. Floorplan | OpenROAD | done |
-| 5b. Power grid, pins, placement, CTS, routing | OpenROAD | planned |
+| 5b. Power grid | OpenROAD | done |
+| 5c. Pins, placement, CTS, routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -97,6 +102,7 @@ asic/
 │   │   ├── sta.tcl            OpenSTA steps
 │   │   ├── or_setup.tcl       OpenROAD: common settings, load/save checkpoints, reports
 │   │   ├── or_floorplan.tcl   OpenROAD: floorplan stage
+│   │   ├── or_pdn.tcl         OpenROAD: power grid stage
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
 │   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
@@ -166,7 +172,7 @@ The floorplan decides the "map" of the chip before any standard cell is placed:
 
 1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm); the core is the inner area for cells, `CORE_MARGIN` (30 µm) away from the edge. The margin stays free for the power ring and pins.
 2. **Rows and tracks**: the core is filled with rows of `CoreSite` (0.48 × 3.78 µm, from the cell LEF): every standard cell is one row high. `make_tracks` creates the routing grid per metal layer from the tech LEF.
-3. **SRAM macros**: placed by hand, side by side at the top edge of the core. Orientation R0 puts their signal pins (bottom edge, Metal2) towards the standard cells. `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo).
+3. **SRAM macros**: placed by hand, side by side at the top edge of the core, 10 µm from the core edge. Orientation R0 puts their signal pins (bottom edge, Metal2) towards the standard cells. `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo). The distance to the core edge equals the halo, so no narrow strips of rows remain between macro and core edge: such strips would get no power stripe (the power grid stage fails with `PDN-0179`).
 
 #### Routing tracks
 
@@ -213,4 +219,26 @@ Result (typ netlist):
 | Utilization (standard cells / free core area) | 44 % |
 
 Around 40–60 % standard cell utilization leaves room for buffers (repair) and for the wires. Warning `MPL-0002` is expected (see routing tracks above).
+
+### Stage 2: power grid (pdn)
+
+Every cell needs VDD and VSS. Power comes in from outside and travels down through the metal stack to the transistors:
+
+| Part | Layer | Purpose |
+|------|-------|---------|
+| Ring around the core | TopMetal1 + TopMetal2, 5 µm wide | collects the power from outside (later: from the pads) |
+| Stripes, pitch 75.6 µm | TopMetal1 (vertical), TopMetal2 (horizontal), 2.2 µm wide | distribute it across the core with low resistance |
+| Via stacks | Metal2 … Metal5 | bring it down |
+| Rails | Metal1, 0.44 µm, along every row | the cells touch them with their VDD/VSS pins |
+| SRAM connection | via stacks TopMetal2 → Metal4 | the SRAM power pins (`VDD!`, `VSS!`, `VDDARRAY!`) are vertical Metal4 stripes; the TopMetal2 stripes cross them |
+
+Steps in `scripts/or_pdn.tcl`:
+
+1. **`global_connect`**: the netlist from synthesis has no power nets. This connects every power pin to `VDD` or `VSS` by pin name (`VDDARRAY!` of the SRAM joins `VDD`: same 1.2 V supply).
+2. **Core grid**: `define_pdn_grid`, then `add_pdn_ring`, `add_pdn_stripe` (rails with `-followpins`, stripes) and `add_pdn_connect` (where vias go). `-pins` makes the top-layer shapes the power pins of the design: the place where power enters.
+3. **SRAM grid**: a macro grid per SRAM, only via stacks from the TopMetal2 stripes down to Metal4.
+4. **`pdngen`** builds everything.
+5. **`check_power_grid`**: every shape of VDD/VSS must be connected to the pins.
+
+Result: all shapes connected; about 4,300 via stacks per net from the Metal1 rails to TopMetal1, and 680 (VDD) / 544 (VSS) via stacks into the SRAMs. The stripe pitch is a trade-off: more stripes mean less voltage drop (IR drop), but take routing space away from the signal wires.
 
