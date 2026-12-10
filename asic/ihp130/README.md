@@ -165,13 +165,32 @@ Before place & route the numbers are estimates:
 
 Every place & route stage is its own OpenROAD script (`scripts/or_<stage>.tcl`) and its own `run.sh` stage. Each stage reads the checkpoint of the stage before (`build/pnr/<n>_<stage>.odb`), does one job, and writes its own checkpoint and reports. So every stage can be run, inspected and repeated on its own. Common settings (PDK files, loading/saving, reports) are in `scripts/or_setup.tcl`.
 
-To look at a checkpoint in the OpenROAD GUI:
+To look at a checkpoint in the OpenROAD GUI (from `asic/ihp130`):
 
 ```bash
 openroad -gui
-# in the OpenROAD console:
-read_db build/pnr/1_floorplan.odb
 ```
+
+Then in the Tcl console at the bottom of the window:
+
+```tcl
+source scripts/or_setup.tcl
+load_checkpoint 3_pins        ;# or 1_floorplan, 2_pdn, ...
+```
+
+`load_checkpoint` reads the `.odb` (layout, LEF data, netlist) plus the liberty files and the SDC, so the timing views of the GUI work too. (`read_db build/pnr/3_pins.odb` alone shows only the layout.) The PNG images in `build/pnr/reports/<stage>/` are snapshots of the same database; the GUI cannot open them, but any image viewer can.
+
+Useful in the GUI:
+
+| Action | How |
+|--------|-----|
+| zoom | mouse wheel, or drag a rectangle with the right mouse button |
+| fit the whole die | `F` |
+| zoom to an area (µm) | `gui::zoom_to 826 1784 851 1800` (the SPI pins at the top edge) |
+| show / hide layers | "Display Control" panel on the left, under *Layers* |
+| details of an object (net, layer, position) | click it, see the *Inspector* panel |
+| highlight a whole net | `gui::highlight_net VDD`, remove with `gui::clear_highlights` |
+| measure a distance | `k`, then click two points |
 
 ### Stage 1: floorplan
 

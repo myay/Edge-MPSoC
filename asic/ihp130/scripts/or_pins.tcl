@@ -18,6 +18,10 @@
 #      know roughly where the logic of each port ends up
 #   2. place_pins: each pin on the edge close to its cells (short wires)
 # The placement stage then places all cells again, now with the final pins.
+#
+# So this stage contains a placement, but only as a helper: its cell
+# positions are a rough guess, used to decide where the pins go. The
+# iterations in the log (Overflow, HPWL) come from this global placement.
 # =============================================================================
 
 source [file join [file dirname [info script]] or_setup.tcl]
