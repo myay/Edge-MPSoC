@@ -47,6 +47,7 @@ cd asic/ihp130
 ./run.sh pins       # OpenROAD I/O pins (needs the power grid)
 ./run.sh place      # OpenROAD placement (needs the pins)
 ./run.sh repair     # OpenROAD repair_design (needs the placement)
+./run.sh cts        # OpenROAD clock tree synthesis + repair_timing (needs repair)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
@@ -91,6 +92,12 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/5_repair.odb` | checkpoint after repair |
 | `build/pnr/reports/5_repair_before/` | timing reports before repair (same as after placement) |
 | `build/pnr/reports/5_repair/timing.rpt`, `setup_paths.rpt`, `drv_violations.rpt` | timing and violations after repair |
+| `build/pnr/cts.log` | complete OpenROAD log of the CTS stage |
+| `build/pnr/6_cts.odb` | checkpoint after CTS |
+| `build/pnr/reports/6_cts/cts.rpt` | clock trees: roots, buffers, sinks |
+| `build/pnr/reports/6_cts/clock_latency.rpt`, `clock_skew*.rpt` | clock latency and skew per clock |
+| `build/pnr/reports/6_cts_before/` | timing after CTS, before `repair_timing` |
+| `build/pnr/reports/6_cts/timing.rpt`, `setup_paths.rpt`, `drv_violations.rpt` | timing after CTS and `repair_timing` |
 
 ## Flow steps
 
@@ -105,7 +112,8 @@ Results are written to `asic/ihp130/build/`:
 | 5c. I/O pins | OpenROAD | done |
 | 5d. Placement | OpenROAD | done |
 | 5e. Repair (max slew / cap / fanout) | OpenROAD | done |
-| 5f. CTS, routing | OpenROAD | planned |
+| 5f. Clock tree synthesis + timing repair | OpenROAD | done |
+| 5g. Routing | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -127,6 +135,7 @@ asic/
 │   │   ├── or_pins.tcl        OpenROAD: I/O pin stage
 │   │   ├── or_place.tcl       OpenROAD: placement stage
 │   │   ├── or_repair.tcl      OpenROAD: repair stage
+│   │   ├── or_cts.tcl         OpenROAD: clock tree synthesis stage
 │   │   ├── or_modules.tcl     OpenROAD GUI helper: colour cells by module
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
@@ -344,6 +353,7 @@ After placement some outputs drive hundreds of loads spread over the die. Every 
 3. **`repair_tie_fanout`**: synthesis created one tie-high and one tie-low cell for the whole chip. Every constant input now gets its own tie cell next to it.
 4. **`repair_design`**: buffer trees on nets with too many or too distant loads, stronger cells where needed.
 5. **Detailed placement again** (the new cells need legal positions), then timing again.
+6. **`global_connect`**: the new cells' VDD/VSS pins are put on the power nets (the rules from the pdn stage are stored in the checkpoint). Every stage that adds cells does this.
 
 Results (typical corner, estimated wires):
 
@@ -360,5 +370,30 @@ Results (typical corner, estimated wires):
 - **9,902 tie cells** (+6 % cell area): the IHP library has no flip-flop without reset, so synthesis uses reset flip-flops with `RESET_B` tied to 1 for the 9,616 registers without reset. Each of them now has its own tie-high cell.
 - **The worst path is now real logic**: about 60 logic cells and 16 buffers in a row (12.9 ns), no more single slow stages. Fixing it is the job of `repair_timing` (after CTS) or of the RTL (pipelining).
 - **Remaining 3 slew violations**: three SRAM data inputs, 0.02 ns over the SRAM's tight 0.48 ns limit.
+
+### Stage 6: clock tree synthesis (cts)
+
+Until now the clocks were ideal: the edge reaches all flip-flops at the same moment. CTS builds a tree of clock buffers from each clock pin to every flip-flop, with low skew (the clock arrives everywhere at nearly the same time) and sharp edges. `scripts/or_cts.tcl` (ORFS `4_1_cts`):
+
+1. **`clock_tree_synthesis`**: one tree per clock net. Nearby flip-flops are grouped into clusters (up to 8, one buffer each), the clusters are connected by an H-tree. The IHP library has no special clock buffers: `sg13g2_buf_8` is used. The SPI clock tree is built behind the fixed clock inverter / mux cells.
+2. **Real clocks in STA** (`use_real_clocks` in `or_setup.tcl`): `set_propagated_clock`, and the clock uncertainty is reduced from 0.25 ns to 0.1 ns. In the SDC, 0.25 ns covers jitter *and* the expected skew of the future tree; now the real skew is computed, so only jitter and a margin remain. (With 0.25 ns, hold repair inserted 9,223 delay buffers instead of 262: the skew counted twice.) Every later stage calls `use_real_clocks` after loading, because `load_checkpoint` reads the SDC with ideal clocks again.
+3. **`repair_clock_nets`**, detailed placement, reports: clock tree, latency, skew, timing before `repair_timing`.
+4. **`repair_timing -setup -hold`**: hold first (delay buffers on paths that are too fast, 0.05 ns margin), then setup (stronger cells on the slow paths, without breaking hold).
+5. Detailed placement, `global_connect`, final timing.
+
+Results (typical corner, estimated wires):
+
+| | After repair | After CTS | After `repair_timing` |
+|---|---|---|---|
+| Worst setup slack | −3.26 ns | −3.13 ns | **+0.016 ns** |
+| Worst hold slack | −0.56 ns (ideal clock) | −0.43 ns | **+0.055 ns** |
+| Setup / hold violating endpoints | | 1,047 / 356 | 0 / 0 |
+| Standard cells | 79,044 | | 81,516 |
+| Std cell utilization (core − macros) | 49.5 % | | 51.7 % |
+
+- **Clock trees**: 1,931 clock buffers (`sg13g2_buf_8`), 242 dummy loads (balance the load of clock nets). `sys_clk`: 12,754 sinks in 1,566 clusters, 4–5 buffer levels, latency 0.70–0.78 ns, **skew 0.09 ns**.
+- **Setup at 100 MHz is met**: `repair_timing` needed only 43 resized cells and 27 buffers on the worst paths.
+- **Hold**: 262 delay buffers on 356 endpoints that were too fast.
+- Module table after CTS (`scripts/or_modules.tcl`): the clock tree is 2.8 % of the area.
 
 

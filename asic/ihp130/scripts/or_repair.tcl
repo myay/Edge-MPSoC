@@ -82,6 +82,16 @@ estimate_wires
 report_timing_stage 5_repair "after repair_design, estimated wires"
 
 # -----------------------------------------------------------------------------
+# Step 6: power for the new cells
+#   The new buffers and tie cells have VDD/VSS pins, but they are not on a net
+#   yet (only logically; physically they already sit on the rails).
+#   global_connect applies the rules from the pdn stage again (they are stored
+#   in the checkpoint) and connects them.
+# -----------------------------------------------------------------------------
+
+global_connect
+
+# -----------------------------------------------------------------------------
 # Results
 # -----------------------------------------------------------------------------
 

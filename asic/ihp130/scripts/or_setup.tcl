@@ -101,6 +101,19 @@ proc estimate_wires {} {
    estimate_parasitics -placement
 }
 
+# After CTS (stages cts, route, ...): use the real clock tree in STA.
+# load_checkpoint reads constraints/soc.sdc again, which describes ideal
+# clocks; every stage after CTS calls this right after loading.
+#   set_propagated_clock: clock arrival through the clock tree buffers
+#   clock uncertainty: in the SDC (0.25 ns) it covers jitter AND the expected
+#   skew of the future clock tree. Now the real skew is computed, so only
+#   jitter and a small margin remain (otherwise skew is counted twice).
+set post_cts_uncertainty 0.1
+proc use_real_clocks {} {
+   set_propagated_clock [all_clocks]
+   set_clock_uncertainty $::post_cts_uncertainty [all_clocks]
+}
+
 # Timing summary (typical corner) of a stage: timing.rpt (printed),
 # setup_paths.rpt (worst paths, stage by stage), drv_violations.rpt
 # (max slew / capacitance / fanout)
