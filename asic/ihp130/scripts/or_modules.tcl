@@ -23,7 +23,7 @@
 # Later checkpoints (repair, CTS, route): new buffers get generic names too,
 # but sit on the nets they buffer, so steps 1 and 2 assign them to the module
 # they serve. Two groups belong to no module and are listed separately:
-#   (clock tree)      cells driving a clock net (CTS buffers)
+#   (clock tree)      CTS buffers (drive a clock net) and dummy loads
 #   (physical only)   cells without signal pins (filler, decap)
 # =============================================================================
 
@@ -40,12 +40,15 @@ proc net_module {net} {
    return ""
 }
 
-# Signal nets of an instance (no power, no high-fanout nets)
+# Signal nets of an instance (no power, no clock, no high-fanout nets).
+# Clock nets connect flip-flops of all modules; after CTS their names
+# (clknet_...) say nothing about the module.
 proc inst_nets {inst} {
    set nets {}
    foreach it [$inst getITerms] {
       set n [$it getNet]
       if {$n eq "NULL" || [$n isSpecial]} continue
+      if {[$n getSigType] eq "CLOCK"} continue
       if {[llength [$n getITerms]] > $::max_fanout} continue
       lappend nets $n
    }
@@ -106,7 +109,16 @@ for {set round 1} {$round <= 10 && [llength $pending] > 0} {incr round} {
    }
    set pending $still
 }
-foreach inst $pending { set module([$inst getName]) "(unknown)" }
+# Still unlabelled: cells only on clock nets are CTS dummy loads (they balance
+# the load of a clock net), the rest is unknown
+foreach inst $pending {
+   set m "(unknown)"
+   foreach it [$inst getITerms] {
+      set n [$it getNet]
+      if {$n ne "NULL" && ![$n isSpecial] && [$n getSigType] eq "CLOCK"} { set m "(clock tree)" }
+   }
+   set module([$inst getName]) $m
+}
 
 # --- step 3: table: cells and area per module --------------------------------
 array set count {}; array set area {}
