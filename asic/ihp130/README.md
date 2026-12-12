@@ -48,6 +48,7 @@ cd asic/ihp130
 ./run.sh place      # OpenROAD placement (needs the pins)
 ./run.sh repair     # OpenROAD repair_design (needs the placement)
 ./run.sh cts        # OpenROAD clock tree synthesis + repair_timing (needs repair)
+./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
@@ -98,6 +99,9 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/reports/6_cts/clock_latency.rpt`, `clock_skew*.rpt` | clock latency and skew per clock |
 | `build/pnr/reports/6_cts_before/` | timing after CTS, before `repair_timing` |
 | `build/pnr/reports/6_cts/timing.rpt`, `setup_paths.rpt`, `drv_violations.rpt` | timing after CTS and `repair_timing` |
+| `build/pnr/corners_<corner>.log` | complete OpenROAD log of the corner check, per corner |
+| `build/pnr/reports/corners/6_cts_<corner>.rpt` | worst slack, TNS, violating endpoints and power per group at this corner |
+| `build/pnr/reports/corners/6_cts_<corner>_setup_path.rpt`, `_hold_path.rpt` | worst setup / hold path per clock at this corner |
 
 ## Flow steps
 
@@ -136,6 +140,7 @@ asic/
 │   │   ├── or_place.tcl       OpenROAD: placement stage
 │   │   ├── or_repair.tcl      OpenROAD: repair stage
 │   │   ├── or_cts.tcl         OpenROAD: clock tree synthesis stage
+│   │   ├── or_corners.tcl     OpenROAD check: timing and power at one corner
 │   │   ├── or_modules.tcl     OpenROAD GUI helper: colour cells by module
 │   │   └── install_*.sh       tool and PDK installation
 │   ├── cells/
@@ -395,6 +400,22 @@ Results (typical corner, estimated wires):
 - **Setup at 100 MHz is met**: `repair_timing` needed only 43 resized cells and 27 buffers on the worst paths.
 - **Hold**: 262 delay buffers on 356 endpoints that were too fast.
 - Module table after CTS (`scripts/or_modules.tcl`): the clock tree is 2.8 % of the area.
+- **Clock power**: the clock tree buffers use **22 % of the power** (27 of 123 mW, typical corner, `report_power` with default activities), with only 2.8 % of the area: the clock switches every cycle, normal signals much less often. The flip-flops (60 %) also spend most of their internal power on their clock input.
+- **Clock routing** comes in the routing stage: clock nets are usually routed with special rules (wider wires or extra spacing, higher layers) so they are robust against crosstalk.
+
+#### Which corner? (`./run.sh corners`)
+
+All place & route stages optimize at the typical corner only. "Timing met" always means "met at which corner": slow silicon at low voltage and high temperature is the worst case for setup, fast silicon at high voltage and low temperature the worst case for hold. `scripts/or_corners.tcl` loads `6_cts` with the liberty files of one corner (`PNR_CORNER`, set by `run.sh`) and only reports:
+
+| Corner | Setup WNS | Setup violating endpoints | Hold WNS | Hold violating endpoints | Power |
+|---|---|---|---|---|---|
+| typ (1.20 V, 25 °C) | +0.016 ns | 0 | +0.055 ns | 0 | 123 mW |
+| fast (1.32 V, −40 °C) | +3.40 ns | 0 | **−0.008 ns** | 1 (SRAM data input) | 156 mW |
+| slow (1.08 V, 125 °C) | **−5.80 ns** | 3,646 | +0.078 ns | 0 | 97 mW |
+
+- **Hold at the fast corner** is (almost) met: one SRAM input misses by 8 ps; the hold margin of 0.05 ns at typ was nearly enough.
+- **Setup at the slow corner** fails by 5.8 ns: in the worst case the design runs at about 63 MHz, not 100 MHz. The same logic paths are about 1.6× slower than at typ.
+- Repairing at all corners at once (multi-corner analysis) belongs to the final STA after routing.
 
 To see the clock tree in the GUI: before routing it has no wires yet, only logical connections, so the GUI draws it as flylines (straight lines from a driver to its loads) of highlighted nets. Open `6_cts` and run in the console:
 
