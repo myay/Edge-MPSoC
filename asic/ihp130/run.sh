@@ -19,6 +19,10 @@
 #   cts          -> OpenROAD: clock tree synthesis, then repair_timing (setup
 #                   and hold with the real clock) (scripts/or_cts.tcl)
 #
+# Checks (not part of the default run):
+#   corners      -> OpenROAD: timing and power of the CTS checkpoint at the
+#                   typ, fast and slow corner (scripts/or_corners.tcl)
+#
 # Later place & route stages (pins, place, cts, route) are added here as
 # further functions, each calling its own OpenROAD script in scripts/.
 #
@@ -88,6 +92,17 @@ run_openroad() {
       2>&1 | tee "${BUILD_DIR}/pnr/${stage}.log"
 }
 
+# Corner check: one OpenROAD run per corner (the liberty files differ)
+run_corners() {
+   mkdir -p "${BUILD_DIR}/pnr"
+   for corner in typ fast slow; do
+      PNR_CORNER="${corner}" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+      "${OPENROAD}" -no_splash -exit \
+         "${SCRIPT_DIR}/scripts/or_corners.tcl" \
+         2>&1 | tee "${BUILD_DIR}/pnr/corners_${corner}.log"
+   done
+}
+
 # -----------------------------------------------------------------------------
 # Main
 # -----------------------------------------------------------------------------
@@ -118,6 +133,7 @@ for stage in "${STAGES[@]}"; do
       place)     run_openroad place ;;
       repair)    run_openroad repair ;;
       cts)       run_openroad cts ;;
-      *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]})"; exit 1 ;;
+      corners)   run_corners ;;
+      *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]} corners)"; exit 1 ;;
    esac
 done

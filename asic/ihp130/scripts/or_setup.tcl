@@ -35,7 +35,9 @@ file mkdir $pnr_dir
 #   LEF (Library Exchange Format): the physical view of the technology
 #     tech LEF:  metal layers, vias, routing pitches, the placement site
 #     cell LEF:  size and pin positions of every cell / macro (no transistors)
-#   Liberty: the timing view (same files as for STA, typical corner)
+#   Liberty: the timing view (same files as for STA). All stages use the
+#     typical corner; the corner check (or_corners.tcl) sets PNR_CORNER to
+#     load the fast or slow liberty files instead.
 # -----------------------------------------------------------------------------
 
 set libs_ref "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref"
@@ -44,9 +46,19 @@ set cell_lefs [list \
    "$libs_ref/sg13g2_stdcell/lef/sg13g2_stdcell.lef" \
    "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_1P_1024x64_c2_bm_bist.lef" \
 ]
+#   typ:  1.20 V,  25 C
+#   slow: 1.08 V, 125 C  worst case for setup
+#   fast: 1.32 V, -40 C  (SRAM: -55 C)  worst case for hold
+set pnr_corner [env_or PNR_CORNER typ]
+switch $pnr_corner {
+   typ  { set stdcell_corner typ_1p20V_25C;   set sram_corner typ_1p20V_25C   }
+   slow { set stdcell_corner slow_1p08V_125C; set sram_corner slow_1p08V_125C }
+   fast { set stdcell_corner fast_1p32V_m40C; set sram_corner fast_1p32V_m55C }
+   default { error "Unknown corner: $pnr_corner (available: typ slow fast)" }
+}
 set libs [list \
-   "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib" \
-   "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_typ_1p20V_25C.lib" \
+   "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_${stdcell_corner}.lib" \
+   "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_${sram_corner}.lib" \
 ]
 foreach f [concat [list $tech_lef] $cell_lefs $libs [list $sdc]] {
    if {![file exists $f]} { error "File not found: $f" }
