@@ -48,6 +48,7 @@ cd asic/ihp130
 ./run.sh place      # OpenROAD placement (needs the pins)
 ./run.sh repair     # OpenROAD repair_design (needs the placement)
 ./run.sh cts        # OpenROAD clock tree synthesis + repair_timing (needs repair)
+./run.sh grt        # OpenROAD global routing + repair + antennas (needs cts)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
@@ -102,6 +103,13 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/corners_<corner>.log` | complete OpenROAD log of the corner check, per corner |
 | `build/pnr/reports/corners/6_cts_<corner>.rpt` | worst slack, TNS, violating endpoints and power per group at this corner |
 | `build/pnr/reports/corners/6_cts_<corner>_setup_path.rpt`, `_hold_path.rpt` | worst setup / hold path per clock at this corner |
+| `build/pnr/grt.log` | complete OpenROAD log of the global routing stage |
+| `build/pnr/7_grt.odb`, `7_grt.guide` | checkpoint after global routing, route guides (input for detailed routing) |
+| `build/pnr/reports/7_grt_before/` | timing with global routing parasitics, before repair |
+| `build/pnr/reports/7_grt/timing.rpt`, `setup_paths.rpt`, `drv_violations.rpt` | timing after global routing and repair |
+| `build/pnr/reports/7_grt/antenna.rpt` | remaining antenna violations (empty: none) |
+| `build/pnr/reports/7_grt/congestion*.rpt` | remaining congestion overflow per gcell (only written if there is overflow) |
+=======
 
 ## Flow steps
 
@@ -117,7 +125,8 @@ Results are written to `asic/ihp130/build/`:
 | 5d. Placement | OpenROAD | done |
 | 5e. Repair (max slew / cap / fanout) | OpenROAD | done |
 | 5f. Clock tree synthesis + timing repair | OpenROAD | done |
-| 5g. Routing | OpenROAD | planned |
+| 5g. Global routing + repair + antennas | OpenROAD | done |
+| 5h. Detailed routing + fillers | OpenROAD | planned |
 | 6. GDS export | KLayout | planned |
 
 ## Folder structure
@@ -140,6 +149,7 @@ asic/
 │   │   ├── or_place.tcl       OpenROAD: placement stage
 │   │   ├── or_repair.tcl      OpenROAD: repair stage
 │   │   ├── or_cts.tcl         OpenROAD: clock tree synthesis stage
+│   │   ├── or_grt.tcl         OpenROAD: global routing stage
 │   │   ├── or_corners.tcl     OpenROAD check: timing and power at one corner
 │   │   ├── or_modules.tcl     OpenROAD GUI helper: colour cells by module
 │   │   └── install_*.sh       tool and PDK installation
@@ -439,3 +449,87 @@ foreach n [[ord::get_db_block] getNets] {
 Then untick *Instances* in *Display Control*. `gui::clear_highlights 1` hides the leaf nets and leaves only the tree shape: the line from the `clk_i` pin to the root, then stars (one buffer driving the next level) over the whole die, and a separate branch to the SRAM clock pins. *Windows → Clock Tree Viewer → Update* shows the same trees with the latency on the vertical axis; the height of the band of sinks at the bottom is the skew.
 
 
+Until now the clocks were ideal: the edge reaches all flip-flops at the same moment. CTS builds a tree of clock buffers from each clock pin to every flip-flop, with low skew (the clock arrives everywhere at nearly the same time) and sharp edges. `scripts/or_cts.tcl` (ORFS `4_1_cts`):
+
+1. **`clock_tree_synthesis`**: one tree per clock net. Nearby flip-flops are grouped into clusters (up to 8, one buffer each), the clusters are connected by an H-tree. The IHP library has no special clock buffers: `sg13g2_buf_8` is used. The SPI clock tree is built behind the fixed clock inverter / mux cells.
+2. **Real clocks in STA** (`use_real_clocks` in `or_setup.tcl`): `set_propagated_clock`, and the clock uncertainty is reduced from 0.25 ns to 0.1 ns. In the SDC, 0.25 ns covers jitter *and* the expected skew of the future tree; now the real skew is computed, so only jitter and a margin remain. (With 0.25 ns, hold repair inserted 9,223 delay buffers instead of 262: the skew counted twice.) Every later stage calls `use_real_clocks` after loading, because `load_checkpoint` reads the SDC with ideal clocks again.
+3. **`repair_clock_nets`**, detailed placement, reports: clock tree, latency, skew, timing before `repair_timing`.
+4. **`repair_timing -setup -hold`**: hold first (delay buffers on paths that are too fast, 0.05 ns margin), then setup (stronger cells on the slow paths, without breaking hold).
+5. Detailed placement, `global_connect`, final timing.
+
+Results (typical corner, estimated wires):
+
+| | After repair | After CTS | After `repair_timing` |
+|---|---|---|---|
+| Worst setup slack | −3.26 ns | −3.13 ns | **+0.016 ns** |
+| Worst hold slack | −0.56 ns (ideal clock) | −0.43 ns | **+0.055 ns** |
+| Setup / hold violating endpoints | | 1,047 / 356 | 0 / 0 |
+| Standard cells | 79,044 | | 81,516 |
+| Std cell utilization (core − macros) | 49.5 % | | 51.7 % |
+
+- **Clock trees**: 1,931 clock buffers (`sg13g2_buf_8`), 242 dummy loads (balance the load of clock nets). `sys_clk`: 12,754 sinks in 1,566 clusters, 4–5 buffer levels, latency 0.70–0.78 ns, **skew 0.09 ns**.
+- **Setup at 100 MHz is met**: `repair_timing` needed only 43 resized cells and 27 buffers on the worst paths.
+- **Hold**: 262 delay buffers on 356 endpoints that were too fast.
+- Module table after CTS (`scripts/or_modules.tcl`): the clock tree is 2.8 % of the area.
+- **Clock power**: the clock tree buffers use **22 % of the power** (27 of 123 mW, typical corner, `report_power` with default activities), with only 2.8 % of the area: the clock switches every cycle, normal signals much less often. The flip-flops (60 %) also spend most of their internal power on their clock input.
+- **Clock routing** comes in the routing stage: clock nets are usually routed with special rules (wider wires or extra spacing, higher layers) so they are robust against crosstalk.
+
+#### Which corner? (`./run.sh corners`)
+
+All place & route stages optimize at the typical corner only. "Timing met" always means "met at which corner": slow silicon at low voltage and high temperature is the worst case for setup, fast silicon at high voltage and low temperature the worst case for hold. `scripts/or_corners.tcl` loads `6_cts` with the liberty files of one corner (`PNR_CORNER`, set by `run.sh`) and only reports:
+
+| Corner | Setup WNS | Setup violating endpoints | Hold WNS | Hold violating endpoints | Power |
+|---|---|---|---|---|---|
+| typ (1.20 V, 25 °C) | +0.016 ns | 0 | +0.055 ns | 0 | 123 mW |
+| fast (1.32 V, −40 °C) | +3.40 ns | 0 | **−0.008 ns** | 1 (SRAM data input) | 156 mW |
+| slow (1.08 V, 125 °C) | **−5.80 ns** | 3,646 | +0.078 ns | 0 | 97 mW |
+
+- **Hold at the fast corner** is (almost) met: one SRAM input misses by 8 ps; the hold margin of 0.05 ns at typ was nearly enough.
+- **Setup at the slow corner** fails by 5.8 ns: in the worst case the design runs at about 63 MHz, not 100 MHz. The same logic paths are about 1.6× slower than at typ.
+- Repairing at all corners at once (multi-corner analysis) belongs to the final STA after routing.
+
+To see the clock tree in the GUI: before routing it has no wires yet, only logical connections, so the GUI draws it as flylines (straight lines from a driver to its loads) of highlighted nets. Open `6_cts` and run in the console:
+
+```tcl
+source scripts/or_setup.tcl
+load_checkpoint 6_cts
+use_real_clocks            ;# timing views with the real clock tree
+estimate_wires
+
+gui::clear_highlights -1
+foreach n [[ord::get_db_block] getNets] {
+   if {[$n getSigType] ne "CLOCK"} continue
+   if {[string match *leaf* [$n getName]]} {
+      gui::highlight_net [$n getName] 1   ;# leaf nets: buffer -> ~8 flip-flops
+   } else {
+      gui::highlight_net [$n getName] 0   ;# upper tree levels
+   }
+}
+```
+
+Then untick *Instances* in *Display Control*. `gui::clear_highlights 1` hides the leaf nets and leaves only the tree shape: the line from the `clk_i` pin to the root, then stars (one buffer driving the next level) over the whole die, and a separate branch to the SRAM clock pins. *Windows → Clock Tree Viewer → Update* shows the same trees with the latency on the vertical axis; the height of the band of sinks at the bottom is the skew.
+
+### Stage 7: global routing (grt)
+
+The plan for the wires. The core is divided into a coarse grid of tiles (gcells, each spanning many tracks); for every net (one driver and all inputs connected to it) the global router decides which gcells and which layers its wire passes through. The exact wires on the tracks follow in detailed routing, which uses this plan (route guides). `scripts/or_grt.tcl` (ORFS `5_1_grt`):
+
+1. **Routing layers**: signals and clocks on Metal2–Metal5. Metal1 is used inside the cells (the router only uses it to reach the pins), TopMetal1/2 carry the power grid. `set_global_routing_layer_adjustment 0.1`: only 90 % of the tracks count as capacity, the rest is a reserve for detailed routing.
+2. **`global_route`**: every net gets a path through the gcells. Congestion = more wires want to pass a gcell than it has tracks (demand > capacity); the excess is the overflow, which the router removes by detours in iterations.
+3. **Timing with the planned wires**: `estimate_parasitics -global_routing` uses the routed length and the actual layers of every net, instead of one average layer.
+4. **Repair again**: `repair_design` and `repair_timing` with the better wire data; incremental routing (`-start_incremental` / `-end_incremental`) only reroutes the nets that change.
+5. **Antennas**: during manufacturing, metal connected only to a gate collects charge from the plasma etching and can damage the thin gate oxide. `repair_antennas` fixes violations with jumpers (a short detour to a higher layer, so the long lower piece is not connected to the gate while it is etched) and diodes (`sg13g2_antennanp`, drains the charge); `check_antennas` verifies.
+6. Final timing, `global_connect` for the new cells, route guides (`7_grt.guide`).
+
+Results (typical corner):
+
+| | After CTS (estimated wires) | Global routing, before repair | After repair + antennas |
+|---|---|---|---|
+| Worst setup slack | +0.016 ns | −0.515 ns (29 endpoints) | −0.029 ns (1 endpoint) |
+| Worst hold slack | +0.055 ns | +0.074 ns | +0.073 ns |
+| Standard cells | 81,516 | | 81,592 |
+
+- **No congestion**: overflow 0 on all layers. Usage of the routing capacity: Metal2 34 %, Metal3 29 %, Metal4 2 %, Metal5 1 % (the router prefers the low layers: short connections, fewer vias). The density 0.7 from placement left enough room.
+- **Wire length**: 4.74 m in 81,411 nets, about 1.6× the half-perimeter estimate (3.0 m): real wires go around corners, through Steiner points, to every pin.
+- **Timing got worse with real routes** (−0.515 ns before repair): the estimate from placement (one average layer, ideal lengths) was optimistic. `repair_timing` fixed it with 34 resized cells and 32 buffers.
+- **Antennas**: 132 violations after routing, fixed with 176 jumpers and 44 diodes in a few iterations; 0 remaining. The jumpers lengthened one critical net slightly: −0.029 ns on one endpoint. This is left for the timing repair after detailed routing, where the wires change again anyway.
+- Remaining DRV: 5 small max slew violations at SRAM data inputs (0.51 ns vs. limit 0.48 ns), and the max fanout limit (8, `default_max_fanout` in the liberty file) is exceeded by the CTS buffers (fanout 16; clock nets are not repaired by `repair_design`).

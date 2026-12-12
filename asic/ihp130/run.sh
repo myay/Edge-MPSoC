@@ -18,12 +18,18 @@
 #                   and resizing (scripts/or_repair.tcl)
 #   cts          -> OpenROAD: clock tree synthesis, then repair_timing (setup
 #                   and hold with the real clock) (scripts/or_cts.tcl)
+#   grt          -> OpenROAD: global routing, repair with the routed wires,
+#                   antenna repair (scripts/or_grt.tcl)
 #
 # Checks (not part of the default run):
 #   corners      -> OpenROAD: timing and power of the CTS checkpoint at the
 #                   typ, fast and slow corner (scripts/or_corners.tcl)
 #
-# Later place & route stages (pins, place, cts, route) are added here as
+# Checks (not part of the default run):
+#   corners      -> OpenROAD: timing and power of the CTS checkpoint at the
+#                   typ, fast and slow corner (scripts/or_corners.tcl)
+#
+# Later place & route stages (detailed routing, ...) are added here as
 # further functions, each calling its own OpenROAD script in scripts/.
 #
 # Optional environment variables:
@@ -57,7 +63,7 @@ STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan pdn pins place repair cts)
+ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -133,6 +139,7 @@ for stage in "${STAGES[@]}"; do
       place)     run_openroad place ;;
       repair)    run_openroad repair ;;
       cts)       run_openroad cts ;;
+      grt)       run_openroad grt ;;
       corners)   run_corners ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]} corners)"; exit 1 ;;
    esac
