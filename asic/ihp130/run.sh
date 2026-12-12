@@ -25,6 +25,10 @@
 #   corners      -> OpenROAD: timing and power of the CTS checkpoint at the
 #                   typ, fast and slow corner (scripts/or_corners.tcl)
 #
+# Checks (not part of the default run):
+#   corners      -> OpenROAD: timing and power of the CTS checkpoint at the
+#                   typ, fast and slow corner (scripts/or_corners.tcl)
+#
 # Later place & route stages (detailed routing, ...) are added here as
 # further functions, each calling its own OpenROAD script in scripts/.
 #
