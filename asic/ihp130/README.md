@@ -396,4 +396,25 @@ Results (typical corner, estimated wires):
 - **Hold**: 262 delay buffers on 356 endpoints that were too fast.
 - Module table after CTS (`scripts/or_modules.tcl`): the clock tree is 2.8 % of the area.
 
+To see the clock tree in the GUI: before routing it has no wires yet, only logical connections, so the GUI draws it as flylines (straight lines from a driver to its loads) of highlighted nets. Open `6_cts` and run in the console:
+
+```tcl
+source scripts/or_setup.tcl
+load_checkpoint 6_cts
+use_real_clocks            ;# timing views with the real clock tree
+estimate_wires
+
+gui::clear_highlights -1
+foreach n [[ord::get_db_block] getNets] {
+   if {[$n getSigType] ne "CLOCK"} continue
+   if {[string match *leaf* [$n getName]]} {
+      gui::highlight_net [$n getName] 1   ;# leaf nets: buffer -> ~8 flip-flops
+   } else {
+      gui::highlight_net [$n getName] 0   ;# upper tree levels
+   }
+}
+```
+
+Then untick *Instances* in *Display Control*. `gui::clear_highlights 1` hides the leaf nets and leaves only the tree shape: the line from the `clk_i` pin to the root, then stars (one buffer driving the next level) over the whole die, and a separate branch to the SRAM clock pins. *Windows → Clock Tree Viewer → Update* shows the same trees with the latency on the vertical axis; the height of the band of sinks at the bottom is the skew.
+
 
