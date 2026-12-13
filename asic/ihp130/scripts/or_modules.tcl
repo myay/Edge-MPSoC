@@ -36,7 +36,10 @@ set max_fanout 30
 
 # Module of a net from its name: "i_npu_top.xyz" -> i_npu_top, else ""
 proc net_module {net} {
-   if {[regexp {^\\?([A-Za-z0-9_]+)\.} [$net getName] -> m]} { return $m }
+   # With pads the core is the instance i_soc of chip_top: names start with
+   # "i_soc/" (removed first)
+   set name [regsub {^i_soc/} [$net getName] ""]
+   if {[regexp {^\\?([A-Za-z0-9_]+)\.} $name -> m]} { return $m }
    return ""
 }
 
@@ -71,7 +74,12 @@ foreach inst [$block getInsts] {
    set name [$inst getName]
    if {[[$inst getMaster] isBlock]} {
       # SRAM macros: the instance name keeps the hierarchy
-      regexp {^([A-Za-z0-9_]+)\.} $name -> module($name)
+      regexp {^(?:i_soc/)?([A-Za-z0-9_]+)\.} $name -> module($name)
+      continue
+   }
+   if {[[$inst getMaster] isPad]} {
+      # I/O pads, corners, pad fillers
+      set module($name) "(pad ring)"
       continue
    }
    # Cells added by the flow (later stages) that belong to no module:

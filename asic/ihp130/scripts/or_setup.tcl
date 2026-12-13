@@ -27,6 +27,13 @@ set pdk_root   [env_or PDK_ROOT  /opt/pdks]
 
 set netlist    "$build_dir/synth/${top}_netlist.v"
 set sdc        "$flow_dir/constraints/${top}.sdc"
+
+# Pads (PADS=1, default): place & route the whole chip, chip_top
+# (chip/chip_top.v): the synthesized core soc plus the I/O pad ring.
+# PADS=0: only the core (block level), with pins at the die edge.
+set pads       [env_or PADS 1]
+set pnr_top    [expr {$pads ? "chip_top" : $top}]
+set chip_top_v "$flow_dir/chip/chip_top.v"
 set pnr_dir    "$build_dir/pnr"
 file mkdir $pnr_dir
 
@@ -46,20 +53,29 @@ set cell_lefs [list \
    "$libs_ref/sg13g2_stdcell/lef/sg13g2_stdcell.lef" \
    "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_1P_1024x64_c2_bm_bist.lef" \
 ]
+if {$pads} { lappend cell_lefs "$libs_ref/sg13g2_io/lef/sg13g2_io.lef" }
 #   typ:  1.20 V,  25 C
 #   slow: 1.08 V, 125 C  worst case for setup
 #   fast: 1.32 V, -40 C  (SRAM: -55 C)  worst case for hold
+#   I/O pads: same core voltage, I/O supply 3.3 V (slow 3.0 V, fast 3.6 V)
 set pnr_corner [env_or PNR_CORNER typ]
 switch $pnr_corner {
-   typ  { set stdcell_corner typ_1p20V_25C;   set sram_corner typ_1p20V_25C   }
-   slow { set stdcell_corner slow_1p08V_125C; set sram_corner slow_1p08V_125C }
-   fast { set stdcell_corner fast_1p32V_m40C; set sram_corner fast_1p32V_m55C }
+   typ  { set stdcell_corner typ_1p20V_25C;   set sram_corner typ_1p20V_25C
+          set io_corner typ_1p2V_3p3V_25C }
+   slow { set stdcell_corner slow_1p08V_125C; set sram_corner slow_1p08V_125C
+          set io_corner slow_1p08V_3p0V_125C }
+   fast { set stdcell_corner fast_1p32V_m40C; set sram_corner fast_1p32V_m55C
+          set io_corner fast_1p32V_3p6V_m40C }
    default { error "Unknown corner: $pnr_corner (available: typ slow fast)" }
 }
 set libs [list \
    "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_${stdcell_corner}.lib" \
    "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_${sram_corner}.lib" \
 ]
+if {$pads} {
+   lappend libs "$libs_ref/sg13g2_io/lib/sg13g2_io_${io_corner}.lib"
+   if {![file exists $chip_top_v]} { error "File not found: $chip_top_v" }
+}
 foreach f [concat [list $tech_lef] $cell_lefs $libs [list $sdc]] {
    if {![file exists $f]} { error "File not found: $f" }
 }
@@ -79,7 +95,10 @@ proc load_netlist {} {
    foreach lib $::libs { read_liberty $lib }
    if {![file exists $::netlist]} { error "Netlist not found: $::netlist (run synth first)" }
    read_verilog $::netlist
-   link_design $::top
+   # With pads: chip_top (pads + soc) on top; link_design flattens it, the
+   # core cells get the prefix of the soc instance (i_soc/...)
+   if {$::pads} { read_verilog $::chip_top_v }
+   link_design $::pnr_top
    read_sdc $::sdc
 }
 
@@ -156,15 +175,19 @@ proc report_stage {name} {
    set die   [$block getDieArea]
    set core  [$block getCoreArea]
 
-   # Area: sum of the cell sizes from the LEF, split into standard cells and
-   # macros. Utilization = how much of the core area the cells cover.
+   # Area: sum of the cell sizes from the LEF, split into standard cells,
+   # macros and I/O pad ring cells (pads, corners, pad fillers; outside the
+   # core). Utilization = how much of the core area the cells cover.
    set std_area 0.0; set std_count 0
    set mac_area 0.0; set mac_count 0
+   set pad_area 0.0; set pad_count 0
    foreach inst [$block getInsts] {
       set m [$inst getMaster]
       set a [expr {double([$m getWidth]) * [$m getHeight] / $dbu / $dbu}]
       if {[$m isBlock]} {
          set mac_area [expr {$mac_area + $a}]; incr mac_count
+      } elseif {[$m isPad]} {
+         set pad_area [expr {$pad_area + $a}]; incr pad_count
       } else {
          set std_area [expr {$std_area + $a}]; incr std_count
       }
@@ -179,6 +202,9 @@ proc report_stage {name} {
    puts $f [format "Core area:             %12.0f um2  (%.3f mm2)" $core_area [expr {$core_area / 1e6}]]
    puts $f [format "Macros:        %6d  %12.0f um2" $mac_count $mac_area]
    puts $f [format "Standard cells:%6d  %12.0f um2" $std_count $std_area]
+   if {$pad_count > 0} {
+      puts $f [format "Pad ring cells:%6d  %12.0f um2  (pads, corners, fillers)" $pad_count $pad_area]
+   }
    puts $f [format "Utilization (all cells / core):          %5.1f %%" [expr {100 * ($mac_area + $std_area) / $core_area}]]
    puts $f [format "Utilization (std cells / core - macros): %5.1f %%" [expr {100 * $std_area / $free_area}]]
    close $f

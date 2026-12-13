@@ -6,12 +6,14 @@
 #   no argument  -> run all stages in order
 #   synth        -> Yosys synthesis (scripts/yosys_synth.tcl)
 #   sta          -> static timing analysis with OpenSTA (scripts/sta.tcl)
-#   floorplan    -> OpenROAD: die/core size, rows, tracks, SRAM macro placement
+#   floorplan    -> OpenROAD: die/core size, rows, tracks, I/O pad ring
+#                   (scripts/or_padring.tcl), SRAM macro placement
 #                   (scripts/or_floorplan.tcl)
 #   pdn          -> OpenROAD: power grid (ring, stripes, rails, SRAM connection)
 #                   (scripts/or_pdn.tcl)
 #   pins         -> OpenROAD: rough placement without pins, then I/O pins on
-#                   the die edge close to their logic (scripts/or_pins.tcl)
+#                   the die edge close to their logic (scripts/or_pins.tcl);
+#                   with pads nothing to do (ports sit on their pads)
 #   place        -> OpenROAD: global + detailed placement, timing with
 #                   estimated wires, IR drop (scripts/or_place.tcl)
 #   repair       -> OpenROAD: fix max slew / capacitance / fanout with buffers
@@ -38,8 +40,12 @@
 #   CLK_PERIOD_PS  target clock period   (default: 10000 = 100 MHz)
 #                  (synthesis only; STA takes the clocks from constraints/soc.sdc)
 #   STA_CORNERS    corners for STA       (default: "typ slow")
-#   DIE_SIZE       die edge length in um (default: 1800, floorplan)
-#   CORE_MARGIN    die-to-core margin um (default: 30, floorplan)
+#   PADS           1: whole chip with I/O pad ring, top chip_top
+#                     (chip/chip_top.v around the synthesized soc)
+#                  0: core only (block level), pins at the die edge
+#                  (default: 1, place & route stages)
+#   DIE_SIZE       die edge length in um (default: 2200 with pads, else 1800)
+#   CORE_MARGIN    die-to-core margin um (default: 230 with pads, else 30)
 # =============================================================================
 
 set -euo pipefail

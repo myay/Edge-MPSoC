@@ -19,6 +19,9 @@
 #   2. place_pins: each pin on the edge close to its cells (short wires)
 # The placement stage then places all cells again, now with the final pins.
 #
+# With pads (PADS=1, the default) this stage does nothing: the ports sit on
+# their pad cells, placed in the floorplan stage.
+#
 # So this stage contains a placement, but only as a helper: its cell
 # positions are a rough guess, used to decide where the pins go. The
 # iterations in the log (Overflow, HPWL) come from this global placement.
@@ -31,6 +34,18 @@ puts " I/O pins (OpenROAD place_pins)"
 puts "========================================================"
 
 load_checkpoint 2_pdn
+
+# With pads (PADS=1) the ports are already placed: every port sits on the
+# bond area of its pad cell (floorplan stage, or_padring.tcl). The pads were
+# placed by hand close to their logic, so there is nothing to do here; the
+# checkpoint is passed on unchanged.
+if {$pads} {
+   puts "Pads: the ports are on their pad cells (floorplan stage), no pins to place."
+   save_checkpoint 3_pins
+   puts ""
+   report_stage    3_pins
+   exit
+}
 
 set block [ord::get_db_block]
 set dbu   [$block getDbUnitsPerMicron]

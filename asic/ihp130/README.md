@@ -1,6 +1,6 @@
 # Edge-MPSoC ASIC Flow (IHP SG13G2, 130 nm)
 
-This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, and static timing analysis with OpenSTA.
+This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, static timing analysis with OpenSTA, and place & route with OpenROAD up to global routing, for the whole chip including the I/O pad ring.
 
 ## Required tools
 
@@ -52,7 +52,11 @@ cd asic/ihp130
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `DIE_SIZE` (die edge in µm, default `1800`), `CORE_MARGIN` (die-to-core margin in µm, default `30`), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2200` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `230` with pads, `30` without), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
+
+```bash
+PADS=0 ./run.sh floorplan pdn pins place repair cts grt   # core only, pins at the die edge
+```
 
 Results are written to `asic/ihp130/build/`:
 
@@ -118,15 +122,15 @@ Results are written to `asic/ihp130/build/`:
 | 2. Generic synthesis (no PDK) | Yosys | done |
 | 3. Mapping to IHP standard cells | Yosys + liberty | done |
 | 4. Static timing analysis (pre-layout) | OpenSTA | done |
-| 5a. Floorplan | OpenROAD | done |
+| 5a. Floorplan + I/O pad ring | OpenROAD | done |
 | 5b. Power grid | OpenROAD | done |
-| 5c. I/O pins | OpenROAD | done |
+| 5c. I/O pins (core only; with pads: on the pads) | OpenROAD | done |
 | 5d. Placement | OpenROAD | done |
 | 5e. Repair (max slew / cap / fanout) | OpenROAD | done |
 | 5f. Clock tree synthesis + timing repair | OpenROAD | done |
 | 5g. Global routing + repair + antennas | OpenROAD | done |
 | 5h. Detailed routing + fillers | OpenROAD | planned |
-| 6. GDS export | KLayout | planned |
+| 6. GDS export (+ bond pads, seal ring) | KLayout | planned |
 
 ## Folder structure
 
@@ -138,11 +142,15 @@ asic/
 │   ├── sources_asic.f         filelist (copy of fpga/common/sources_synth.f)
 │   ├── constraints/
 │   │   └── soc.sdc            timing constraints (clocks, I/O, exceptions)
+│   ├── chip/
+│   │   └── chip_top.v         chip top level: I/O pad cells around the core soc
 │   ├── scripts/
 │   │   ├── yosys_synth.tcl    Yosys steps
 │   │   ├── sta.tcl            OpenSTA steps
 │   │   ├── or_setup.tcl       OpenROAD: common settings, load/save checkpoints, reports
 │   │   ├── or_floorplan.tcl   OpenROAD: floorplan stage
+│   │   ├── or_padring.tcl     OpenROAD: I/O pad ring (sourced by the floorplan stage)
+│   │   ├── or_pad_straps.tcl  OpenROAD: straps pad ring -> core ring (sourced by the pdn stage)
 │   │   ├── or_pdn.tcl         OpenROAD: power grid stage
 │   │   ├── or_pins.tcl        OpenROAD: I/O pin stage
 │   │   ├── or_place.tcl       OpenROAD: placement stage
@@ -194,7 +202,7 @@ The SPI slave clocks its TX register with the inverted SPI clock: `spi_sclk_i` �
 | `typ`  | 1.20 V, 25 °C  | typical silicon (same as synthesis) |
 | `slow` | 1.08 V, 125 °C | slow silicon, low voltage, hot: worst case for setup |
 
-The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 100 MHz, `spi_sclk` 50 MHz, asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), driving cell and output load at the ports (no pads yet).
+The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 100 MHz, `spi_sclk` 50 MHz, asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), and the electrical environment of the ports. That depends on what is built: for the core alone (synthesis, pre-layout STA, `PADS=0`) a block-level model (inputs driven by `sg13g2_buf_4`, outputs 50 fF); for the whole chip (`PADS=1`) the board behind the pads (inputs with 1 ns edges, outputs 10 pF). The SDC picks the case by checking whether the pad library is loaded.
 
 Before place & route the numbers are estimates:
 
@@ -205,6 +213,13 @@ Before place & route the numbers are estimates:
 ## Place & route (OpenROAD)
 
 Every place & route stage is its own OpenROAD script (`scripts/or_<stage>.tcl`) and its own `run.sh` stage. Each stage reads the checkpoint of the stage before (`build/pnr/<n>_<stage>.odb`), does one job, and writes its own checkpoint and reports. So every stage can be run, inspected and repeated on its own. Common settings (PDK files, loading/saving, reports) are in `scripts/or_setup.tcl`.
+
+The flow can build two things (`PADS`):
+
+- **Whole chip** (`PADS=1`, default): top level `chip_top` (`chip/chip_top.v`), the core `soc` surrounded by a ring of I/O pads. This is what gets manufactured and bonded into a package. See [Whole chip with I/O pad ring](#whole-chip-with-io-pad-ring-pads1).
+- **Core only** (`PADS=0`): top level `soc`, the ports are simple pins at the die edge. Smaller and faster to run; this is how a block (an accelerator, a CPU) is built before it goes into a chip.
+
+The stage descriptions and results below were made with the core only (`PADS=0`); the core is identical in both, so they apply to the whole chip too. The differences with pads are in the pad ring section after stage 7.
 
 To look at a checkpoint in the OpenROAD GUI (from `asic/ihp130`):
 
@@ -239,9 +254,10 @@ To see which cells belong to which top-level module (NPU, PicoRV32, crossbar, ..
 
 The floorplan decides the "map" of the chip before any standard cell is placed:
 
-1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm); the core is the inner area for cells, `CORE_MARGIN` (30 µm) away from the edge. The margin stays free for the power ring and pins.
+1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm core only, 2200 µm with pads); the core is the inner area for cells, `CORE_MARGIN` (30 µm, with pads 230 µm) away from the edge. The margin stays free for the power ring and pins (or the pad ring).
 2. **Rows and tracks**: the core is filled with rows of `CoreSite` (0.48 × 3.78 µm, from the cell LEF): every standard cell is one row high. `make_tracks` creates the routing grid per metal layer from the tech LEF.
-3. **SRAM macros**: placed by hand, side by side at the top edge of the core, 10 µm from the core edge. Orientation R0 puts their signal pins (bottom edge, Metal2) towards the standard cells. `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo). The distance to the core edge equals the halo, so no narrow strips of rows remain between macro and core edge: such strips would get no power stripe (the power grid stage fails with `PDN-0179`).
+3. **Pad ring** (only with pads): `scripts/or_padring.tcl`, see [Whole chip with I/O pad ring](#whole-chip-with-io-pad-ring-pads1).
+4. **SRAM macros**: placed by hand, side by side at the top edge of the core, 10 µm from the core edge. Orientation R0 puts their signal pins (bottom edge, Metal2) towards the standard cells. `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo). The distance to the core edge equals the halo, so no narrow strips of rows remain between macro and core edge: such strips would get no power stripe (the power grid stage fails with `PDN-0179`).
 
 #### Routing tracks
 
@@ -309,6 +325,8 @@ Steps in `scripts/or_pdn.tcl`:
 4. **`pdngen`** builds everything.
 5. **`check_power_grid`**: every shape of VDD/VSS must be connected to the pins.
 
+With pads, the grid has no `-pins`: power enters through the VDD/VSS pads. `scripts/or_pad_straps.tcl` then connects every VDD/VSS pad to the core ring with a strap (see the pad ring section).
+
 Result: all shapes connected; about 4,300 via stacks per net from the Metal1 rails to TopMetal1, and 680 (VDD) / 544 (VSS) via stacks into the SRAMs. The stripe pitch is a trade-off: more stripes mean less voltage drop (IR drop), but take routing space away from the signal wires.
 
 ### Stage 3: I/O pins (pins)
@@ -331,7 +349,7 @@ Result (sum of the I/O wire lengths 15.4 mm):
 | `clk_i`, `rst_ni` | right | y ≈ 338 µm |
 | `cpu_trap_o` | bottom | x ≈ 852 µm |
 
-Without a pad ring these positions are provisional: later, the pins follow the order of the pads on all four edges.
+With pads (`PADS=1`) this stage does nothing: every port already sits on its pad (floorplan stage). The pin positions above were used to choose the pad positions: every signal pad is on the same edge as its pin here.
 
 ### Stage 4: placement (place)
 
@@ -471,3 +489,65 @@ Results (typical corner):
 - **Timing got worse with real routes** (−0.515 ns before repair): the estimate from placement (one average layer, ideal lengths) was optimistic. `repair_timing` fixed it with 34 resized cells and 32 buffers.
 - **Antennas**: 132 violations after routing, fixed with 176 jumpers and 44 diodes in a few iterations; 0 remaining. The jumpers lengthened one critical net slightly: −0.029 ns on one endpoint. This is left for the timing repair after detailed routing, where the wires change again anyway.
 - Remaining DRV: 5 small max slew violations at SRAM data inputs (0.51 ns vs. limit 0.48 ns), and the max fanout limit (8, `default_max_fanout` in the liberty file) is exceeded by the CTS buffers (fanout 16; clock nets are not repaired by `repair_design`).
+
+### Whole chip with I/O pad ring (PADS=1)
+
+A chip is connected to its package by bond wires: thin gold or aluminium wires from a square of top metal on the chip to the package leads. The chip's transistors are tiny and run at 1.2 V; the outside world has long board wires, 3.3 V logic and electrostatic discharges (touching a pin can mean several kV). So every signal and every supply goes through an **I/O pad cell** at the die edge (IHP `sg13g2_io` library):
+
+| Part of a pad cell | Purpose |
+|---|---|
+| bond area (`pad` pin, top metal) | where the bond wire lands (added with the bond pads in the GDS stage) |
+| ESD protection | diodes/clamps that drain an electrostatic discharge to the supply rails |
+| output driver (`sg13g2_IOPadOut4mA`, `…16mA`) | drives the board wire at 3.3 V; 4 or 16 mA (stronger = faster edges, more noise) |
+| input receiver (`sg13g2_IOPadIn`) | turns the 3.3 V signal into a 1.2 V core signal (level shifter) |
+| supply rails `vdd`, `vss`, `iovdd`, `iovss` | run through every pad cell |
+
+Pads are 80 µm wide and 180 µm deep. Neighbouring pad cells touch (**abutment**), so their four supply rails join into four rings around the chip: `VDD`/`VSS` (core, 1.2 V) and `IOVDD`/`IOVSS` (pad drivers, 3.3 V; separate, so the switching noise of the drivers stays out of the core supply).
+
+**`chip/chip_top.v`** (written by hand): ports identical to `soc`, one pad per port (inputs `sg13g2_IOPadIn`, SPI data outputs `sg13g2_IOPadOut16mA`, mode and trap outputs `sg13g2_IOPadOut4mA`), and the core `soc i_soc`. `link_design chip_top` flattens it: core cells and nets get the prefix `i_soc/`.
+
+**`scripts/or_padring.tcl`** (OpenROAD ICeWall, sourced by the floorplan stage):
+
+1. `make_io_sites`: one pad row along each die edge (like the standard cell rows, but for pads).
+2. `place_pad`: 16 signal pads by hand, on the edges where the pin stage put their pins (SPI at the top between the SRAMs, SPI inputs and mode outputs left, clock and reset right, trap at the bottom). Plus on **every edge one VDD, VSS, IOVDD and IOVSS pad** (16 power pads): short current paths, and every signal has a supply pad nearby for its return current.
+3. `place_corners`, `place_io_fill`: corner cells (180 × 180 µm) and pad fillers (1–50 µm) close the gaps, so the rails are continuous.
+4. `connect_by_abutment`: creates the four ring nets, renamed to `VDD`, `VSS`, `IOVDD`, `IOVSS`.
+5. `place_io_terminals */pad`: every chip port sits on the bond area of its pad. The supply ports get one pin on each of their four power pads (created in the script; `place_io_terminals` only handles signals).
+
+**`scripts/or_pad_straps.tcl`** (sourced by the pdn stage): one **strap** per VDD/VSS pad, a 20 µm wide piece of top metal from the pad's `vdd`/`vss` rail (TopMetal1, 140–178 µm from the die edge) to the core ring (VDD outside at about 214–219 µm, VSS inside at about 221–226 µm). The path of the supply: bond wire → VDD pad → `vdd` rail of the pad ring → strap → VDD core ring → stripes → rails → cells.
+
+- **Why by hand:** `add_pdn_ring -connect_to_pads` should create these straps. With the IHP pads it plans them (debug output: about 310 connections) but creates none: the pad LEF blocks TopMetal1 over the whole pad (`OBS`), including the area above its supply pins, so no via may be placed there. `check_power_grid` and the IR drop analysis did not notice the missing metal.
+- **Layer choice:** a strap must not cross metal of the other net on its own layer. VDD straps cross the pad's `vss` band (TopMetal1), so they run on TopMetal2 with a via array onto the pad rail. VSS straps cross the VDD ring, so they use the layer the ring on that side is *not* on (north/south: TopMetal1, east/west: TopMetal2). Via arrays (`TopVia2`) where the strap changes layer.
+- **Position:** the first place along the pad (20 µm wide) without stripes of the other net; the script reads pin and ring positions from the database.
+- **Check:** the stage stops if a VDD/VSS pad has no strap. Log: `Strap pad_vdd_n VDD side N: TopMetal2, depth 140.0-219.1 um, 90 vias`, … `Pad straps: 8`.
+
+To see a strap: `load_checkpoint 2_pdn`, `gui::zoom_to 480 120 600 240` (VDD pad on the south edge).
+
+Changes in the other stages with pads: die 2200 µm and core margin 230 µm (180 µm pads + 50 µm for the power ring and the wires from the pads; the core keeps its size), the PDN ring is connected to the pad rails by straps instead of being the supply pins, the pin stage is skipped, and all timing and power includes the pad cells (corner `PNR_CORNER` also selects the pad library: 3.3 V typ, 3.0 V slow, 3.6 V fast).
+
+Results, core only vs. whole chip (typical corner):
+
+| | Core only (`PADS=0`) | Whole chip (`PADS=1`) |
+|---|---|---|
+| Die area | 1.8 × 1.8 mm = 3.24 mm² | 2.2 × 2.2 mm = **4.84 mm²** |
+| Core area | 3.02 mm² | 3.02 mm² |
+| Pad ring cells | – | 161 (32 pads, 4 corners, 125 fillers), 1.45 mm² |
+| IR drop VDD / VSS (after placement) | 4.7 mV / 4.1 mV | **27.0 mV / 25.1 mV** (2.3 % / 2.1 %) |
+| Power (after placement) | 110 mW | 119 mW |
+| Setup slack: place / repair / CTS | −63.6 / −3.26 / +0.016 ns | −64.8 / −3.46 / −0.096 ns |
+| Setup slack: grt before / after repair | −0.515 / −0.029 ns | −0.595 / −0.046 ns (1 endpoint) |
+| Hold slack after grt | +0.073 ns | +0.070 ns |
+| Wire length (global routing) | 4.74 m | 4.67 m |
+| Antenna violations → fixed | 132 → 0 | 156 → 0 |
+| Standard cells after grt | 81,592 | 81,355 |
+| Port environment (SDC) | inputs driven by `sg13g2_buf_4`, outputs 50 fF | inputs 1 ns edges, outputs 10 pF (board) |
+| SPI output `spi_sdo0_o` | – | pad delay 2.86 ns, slack +0.79 ns |
+| Max slew violations after grt | 5 (SRAM inputs) | 6: 3 SRAM inputs, 3 outputs with 4 mA pads |
+
+- **A third of the die is pad ring**: for a small design the pads, not the logic, set the chip size ("pad limited"). With 32 pads the ring could not be much shorter anyway.
+- **IR drop 5–6× higher**: without pads the whole ring was the supply; now the current enters only at the four VDD and four VSS pads and flows through the straps and the core ring. Still below the usual 5 %. Caution: the IR analysis also reported plausible numbers *before* the straps existed (it places its voltage sources at the supply ports and apparently does not need a metal path from there), so it does not prove that the pads are connected. The straps are verified by the script check and in the layout; the final proof is LVS in the GDS stage.
+- **Outputs with a realistic load**: with 10 pF on the board, the 16 mA SPI output pad needs 2.86 ns; the SPI output budget is still met (+0.79 ns). The three 4 mA outputs (`cpu_trap_o`, `spi_mode_o[1:0]`) make 9.2 ns edges, above the 3.5 ns limit of the pad library: 4 mA pads only suit small loads (about 3 pF). These outputs are slow status signals (no timing requirement), but the edges are too slow for the library; fix: 16 mA pads, or a smaller board load.
+- **Timing is about the same**: the worst paths are inside the core. The clock now comes through `pad_clk_i` (about 0.25 ns more latency), but that delay is the same for all flip-flops, so it does not change the skew. The small difference after CTS/grt comes from the optimizer taking slightly different decisions.
+- **Open**: the bond pads (the opening in the passivation for the bond wire) and the seal ring are added in the GDS stage; the 4 mA output slews (see above).
+
+To look at the pad ring in the GUI: `load_checkpoint 2_pdn`, then `gui::zoom_to 0 0 700 700` (lower left corner: corner cell, power pads, fillers, the straps from the core ring to the pad rails). `gui::highlight_net IOVDD` shows one of the four rings.

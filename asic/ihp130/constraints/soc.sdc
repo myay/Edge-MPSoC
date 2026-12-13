@@ -7,7 +7,8 @@
 #
 # ASIC additions (no FPGA equivalent):
 #   - clock uncertainty and clock transition (no clock tree before CTS)
-#   - driving cell and load at the ports (no pads yet)
+#   - driving cell / input transition and load at the ports (block level or
+#     with pads, see the end of this file)
 #
 # Units (from the IHP liberty files): time in ns, capacitance in pF
 # =============================================================================
@@ -77,10 +78,26 @@ set_output_delay -clock spi_sclk -min 0.000 [get_ports {spi_sdo*_o spi_mode_o*}]
 set_output_delay -clock sys_clk 0.000 [get_ports cpu_trap_o]
 set_false_path -to [get_ports cpu_trap_o]
 
-# Electrical environment of the ports. Without pads (added later), we assume:
-#   inputs are driven by a medium-strength IHP buffer
-#   outputs drive 50 fF (roughly the input of a pad)
-# Clock ports are excluded: clocks are ideal until CTS.
-set_driving_cell -lib_cell sg13g2_buf_4 -pin X \
-   [get_ports {rst_ni test_mode_i spi_cs_i spi_sdi*_i}]
-set_load 0.050 [all_outputs]
+# Electrical environment of the ports
+#   The same SDC is used for the core alone (soc: synthesis, pre-layout STA,
+#   PADS=0) and for the whole chip (chip_top with pads, PADS=1). The ports
+#   have the same names, but different things sit behind them:
+#   - core alone: the ports are pins of a block. We assume that a pad (or
+#     another block) drives the inputs like a medium-strength IHP buffer, and
+#     that each output drives 50 fF (roughly the input of a pad).
+#   - whole chip: the ports are the bond areas of the pads. Outside is the
+#     board: input edges of about 1 ns from the other chips, and on every
+#     output a load of package pin + board trace + receiver input. 10 pF is
+#     a typical assumption (the IHP output pads are characterized for 1-20 pF
+#     (16 mA) and 1-12 pF (4 mA)).
+#   The pad library is only loaded for the whole chip, so its presence tells
+#   which case applies.
+if {[llength [get_lib_cells -quiet */sg13g2_IOPadIn]] > 0} {
+   set_input_transition 1.0 [all_inputs]
+   set_load 10.0 [all_outputs]
+} else {
+   # Clock ports are excluded: clocks are ideal until CTS.
+   set_driving_cell -lib_cell sg13g2_buf_4 -pin X \
+      [get_ports {rst_ni test_mode_i spi_cs_i spi_sdi*_i}]
+   set_load 0.050 [all_outputs]
+}

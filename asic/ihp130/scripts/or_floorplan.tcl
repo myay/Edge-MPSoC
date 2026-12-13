@@ -18,13 +18,23 @@
 source [file join [file dirname [info script]] or_setup.tcl]
 
 # Chip size in um (square die). The core is the inner area for cells;
-# the margin around it stays free (later: power ring, pins, pads).
-set die_size    [env_or DIE_SIZE    1800]
-set core_margin [env_or CORE_MARGIN 30]
+# the margin around it stays free for the power ring and the pins / pads.
+#   without pads: die 1800 um, margin 30 um (power ring, pins)
+#   with pads:    the pad ring needs 180 um on every side, plus 50 um
+#                 between pads and core (power ring, wires from the pads):
+#                 margin 230 um, die 2200 um. The core keeps the same size.
+if {$pads} {
+   set die_size    [env_or DIE_SIZE    2200]
+   set core_margin [env_or CORE_MARGIN 230]
+} else {
+   set die_size    [env_or DIE_SIZE    1800]
+   set core_margin [env_or CORE_MARGIN 30]
+}
 
 puts "========================================================"
 puts " Floorplan (OpenROAD)"
 puts "   Netlist:    $netlist"
+puts "   Top:        $pnr_top"
 puts "   Die:        $die_size x $die_size um"
 puts "   Core:       margin $core_margin um"
 puts "========================================================"
@@ -56,6 +66,14 @@ initialize_floorplan \
 # -----------------------------------------------------------------------------
 
 make_tracks
+
+# -----------------------------------------------------------------------------
+# Step 3b: pad ring (only with pads): scripts/or_padring.tcl
+# -----------------------------------------------------------------------------
+
+if {$pads} {
+   source [file join [file dirname [info script]] or_padring.tcl]
+}
 
 # -----------------------------------------------------------------------------
 # Step 4: place the SRAM macros

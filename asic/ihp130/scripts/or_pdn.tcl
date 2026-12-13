@@ -43,6 +43,17 @@ add_global_connection -net VDD -pin_pattern {^VDD!$}      -power
 add_global_connection -net VDD -pin_pattern {^VDDARRAY!$} -power
 add_global_connection -net VSS -pin_pattern {^VSS$}       -ground
 add_global_connection -net VSS -pin_pattern {^VSS!$}      -ground
+
+# With pads: the pad cells have four supply pins. vdd/vss are the core
+# supply (1.2 V), iovdd/iovss the supply of the pad drivers (3.3 V). In the
+# pad ring they already form four rings (abutment); here they get their net
+# names. IOVDD/IOVSS stay in the pad ring, VDD/VSS also feed the core.
+if {$pads} {
+   add_global_connection -net VDD   -pin_pattern {^vdd$}   -power
+   add_global_connection -net VSS   -pin_pattern {^vss$}   -ground
+   add_global_connection -net IOVDD -pin_pattern {^iovdd$} -power
+   add_global_connection -net IOVSS -pin_pattern {^iovss$} -ground
+}
 global_connect
 
 # One voltage domain for the whole core: power net VDD, ground net VSS
@@ -58,13 +69,18 @@ set_voltage_domain -name CORE -power VDD -ground VSS
 #   less voltage drop, but take routing space away from signals.
 # -----------------------------------------------------------------------------
 
-# -pins: the ring and stripes on the top layers become the power pins of the
-# design: the place where power enters (later: connection to the pad ring).
-# Without pins, the checks below have no starting point.
-define_pdn_grid -name core -voltage_domains CORE -pins {TopMetal1 TopMetal2}
+# -pins (only without pads): the ring and stripes on the top layers become
+# the power pins of the design, the place where power enters. Without pins,
+# the checks below have no starting point.
+# With pads, power enters through the VDD/VSS pads instead (pad ring, see the
+# ring below): no pins here.
+set grid_pins [expr {$pads ? "" : "-pins {TopMetal1 TopMetal2}"}]
+define_pdn_grid -name core -voltage_domains CORE {*}$grid_pins
 
 # Ring around the core, in the free margin between die and core (30 um):
 # two rings (VDD and VSS), each 5 um wide, 2 um apart, 4.5 um from the core
+# With pads, the ring is connected to the vdd/vss rails of the pad ring by
+# straps (step 4b). Without pads the ring itself is the supply (-pins).
 add_pdn_ring -grid core -layers {TopMetal1 TopMetal2} \
    -widths 5.0 -spacings 2.0 -core_offsets 4.5
 
@@ -99,6 +115,17 @@ add_pdn_connect -grid sram -layers {Metal4 TopMetal2}
 # -----------------------------------------------------------------------------
 
 pdngen
+
+# -----------------------------------------------------------------------------
+# Step 4b (only with pads): straps from the pad ring to the core ring
+#   scripts/or_pad_straps.tcl: one strap per VDD/VSS pad, from the pad's
+#   vdd/vss rail to the core ring. (add_pdn_ring -connect_to_pads would do
+#   this, but creates no straps with the IHP pads: see that script.)
+# -----------------------------------------------------------------------------
+
+if {$pads} {
+   source [file join [file dirname [info script]] or_pad_straps.tcl]
+}
 
 # -----------------------------------------------------------------------------
 # Step 5: check
