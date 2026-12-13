@@ -20,11 +20,15 @@
 # System clock, 100 MHz
 create_clock -name sys_clk  -period 10.000 [get_ports clk_i]
 
-# SPI clock from the external SPI master, 50 MHz
+# SPI clock from the external SPI master, 25 MHz (the FPGA test board uses
+# 50 MHz). On the chip, the output pads alone need about 2.8 ns (typical) to
+# 4.5 ns (slow corner) at 10 pF; at 50 MHz the half period (10 ns) is too
+# short for the slow corner, 25 MHz gives 20 ns. SPI has no minimum clock:
+# any master that runs at 25 MHz or slower works.
 # The TX register uses the inverted clock: spi_sclk_i -> clk_inv_i (sg13g2_inv_2)
 # -> clk_mux_i (sg13g2_mux2_2). STA follows the clock through both cells and
 # knows from the inverter that these flops capture on the falling SPI edge.
-create_clock -name spi_sclk -period 20.000 [get_ports spi_sclk_i]
+create_clock -name spi_sclk -period 40.000 [get_ports spi_sclk_i]
 
 # Before clock tree synthesis, clocks are ideal: they reach every flip-flop at
 # the same time with a perfect edge. These two lines make that more realistic:
@@ -88,8 +92,8 @@ set_false_path -to [get_ports cpu_trap_o]
 #   - whole chip: the ports are the bond areas of the pads. Outside is the
 #     board: input edges of about 1 ns from the other chips, and on every
 #     output a load of package pin + board trace + receiver input. 10 pF is
-#     a typical assumption (the IHP output pads are characterized for 1-20 pF
-#     (16 mA) and 1-12 pF (4 mA)).
+#     a typical assumption (the IHP output pads are characterized for 2-40 pF
+#     (30 mA, used here), 1-20 pF (16 mA) and 1-12 pF (4 mA)).
 #   The pad library is only loaded for the whole chip, so its presence tells
 #   which case applies.
 if {[llength [get_lib_cells -quiet */sg13g2_IOPadIn]] > 0} {

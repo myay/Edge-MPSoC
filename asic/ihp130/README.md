@@ -202,7 +202,9 @@ The SPI slave clocks its TX register with the inverted SPI clock: `spi_sclk_i` �
 | `typ`  | 1.20 V, 25 °C  | typical silicon (same as synthesis) |
 | `slow` | 1.08 V, 125 °C | slow silicon, low voltage, hot: worst case for setup |
 
-The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 100 MHz, `spi_sclk` 50 MHz, asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), and the electrical environment of the ports. That depends on what is built: for the core alone (synthesis, pre-layout STA, `PADS=0`) a block-level model (inputs driven by `sg13g2_buf_4`, outputs 50 fF); for the whole chip (`PADS=1`) the board behind the pads (inputs with 1 ns edges, outputs 10 pF). The SDC picks the case by checking whether the pad library is loaded.
+The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 100 MHz, `spi_sclk` 25 MHz (FPGA: 50 MHz, see below), asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), and the electrical environment of the ports. That depends on what is built: for the core alone (synthesis, pre-layout STA, `PADS=0`) a block-level model (inputs driven by `sg13g2_buf_4`, outputs 50 fF); for the whole chip (`PADS=1`) the board behind the pads (inputs with 1 ns edges, outputs 10 pF). The SDC picks the case by checking whether the pad library is loaded.
+
+**Why 25 MHz SPI on the ASIC:** our chip is the SPI slave and the SPI master (microcontroller, Raspberry Pi, USB-SPI adapter, FPGA) sets the clock. SPI has no minimum clock, so 25 MHz is a maximum: every master that runs at 25 MHz or slower works. The output data leaves on the falling SPI edge and the master samples on the next rising edge, so the path clock pad → clock tree → flip-flop → output pad → board (4 ns budget) must fit into half a period. The output pads alone need 2.8 ns (typical) to 4.5 ns (slow corner) at 10 pF; with 50 MHz (10 ns) the slow corner would fail by about 2 ns, with 25 MHz (20 ns) it has 8 ns slack. The FPGA has no pads and keeps 50 MHz.
 
 Before place & route the numbers are estimates:
 
@@ -498,13 +500,13 @@ A chip is connected to its package by bond wires: thin gold or aluminium wires f
 |---|---|
 | bond area (`pad` pin, top metal) | where the bond wire lands (added with the bond pads in the GDS stage) |
 | ESD protection | diodes/clamps that drain an electrostatic discharge to the supply rails |
-| output driver (`sg13g2_IOPadOut4mA`, `…16mA`) | drives the board wire at 3.3 V; 4 or 16 mA (stronger = faster edges, more noise) |
+| output driver (`sg13g2_IOPadOut4mA`, `…16mA`, `…30mA`) | drives the board wire at 3.3 V; 4, 16 or 30 mA (stronger = faster edges for large loads, more switching noise; same cell size) |
 | input receiver (`sg13g2_IOPadIn`) | turns the 3.3 V signal into a 1.2 V core signal (level shifter) |
 | supply rails `vdd`, `vss`, `iovdd`, `iovss` | run through every pad cell |
 
 Pads are 80 µm wide and 180 µm deep. Neighbouring pad cells touch (**abutment**), so their four supply rails join into four rings around the chip: `VDD`/`VSS` (core, 1.2 V) and `IOVDD`/`IOVSS` (pad drivers, 3.3 V; separate, so the switching noise of the drivers stays out of the core supply).
 
-**`chip/chip_top.v`** (written by hand): ports identical to `soc`, one pad per port (inputs `sg13g2_IOPadIn`, SPI data outputs `sg13g2_IOPadOut16mA`, mode and trap outputs `sg13g2_IOPadOut4mA`), and the core `soc i_soc`. `link_design chip_top` flattens it: core cells and nets get the prefix `i_soc/`.
+**`chip/chip_top.v`** (written by hand): ports identical to `soc`, one pad per port (inputs `sg13g2_IOPadIn`, all outputs `sg13g2_IOPadOut30mA`, see the output pad choice below), and the core `soc i_soc`. `link_design chip_top` flattens it: core cells and nets get the prefix `i_soc/`.
 
 **`scripts/or_padring.tcl`** (OpenROAD ICeWall, sourced by the floorplan stage):
 
@@ -532,7 +534,7 @@ Results, core only vs. whole chip (typical corner):
 | Die area | 1.8 × 1.8 mm = 3.24 mm² | 2.2 × 2.2 mm = **4.84 mm²** |
 | Core area | 3.02 mm² | 3.02 mm² |
 | Pad ring cells | – | 161 (32 pads, 4 corners, 125 fillers), 1.45 mm² |
-| IR drop VDD / VSS (after placement) | 4.7 mV / 4.1 mV | **27.0 mV / 25.1 mV** (2.3 % / 2.1 %) |
+| IR drop VDD / VSS (after placement) | 4.7 mV / 4.1 mV | **26.8 mV / 24.9 mV** (2.2 % / 2.1 %) |
 | Power (after placement) | 110 mW | 119 mW |
 | Setup slack: place / repair / CTS | −63.6 / −3.26 / +0.016 ns | −64.8 / −3.46 / −0.096 ns |
 | Setup slack: grt before / after repair | −0.515 / −0.029 ns | −0.595 / −0.046 ns (1 endpoint) |
@@ -541,13 +543,21 @@ Results, core only vs. whole chip (typical corner):
 | Antenna violations → fixed | 132 → 0 | 156 → 0 |
 | Standard cells after grt | 81,592 | 81,355 |
 | Port environment (SDC) | inputs driven by `sg13g2_buf_4`, outputs 50 fF | inputs 1 ns edges, outputs 10 pF (board) |
-| SPI output `spi_sdo0_o` | – | pad delay 2.86 ns, slack +0.79 ns |
-| Max slew violations after grt | 5 (SRAM inputs) | 6: 3 SRAM inputs, 3 outputs with 4 mA pads |
+| SPI outputs (25 MHz, 30 mA pads, 10 pF) | – | pad delay 2.8 ns, slack +10.9 ns (slow corner: 4.5 ns, +8.1 ns) |
+| Max slew violations after grt | 5 (SRAM inputs) | 3 (SRAM inputs); no output pad violations (typ and slow) |
 
 - **A third of the die is pad ring**: for a small design the pads, not the logic, set the chip size ("pad limited"). With 32 pads the ring could not be much shorter anyway.
 - **IR drop 5–6× higher**: without pads the whole ring was the supply; now the current enters only at the four VDD and four VSS pads and flows through the straps and the core ring. Still below the usual 5 %. Caution: the IR analysis also reported plausible numbers *before* the straps existed (it places its voltage sources at the supply ports and apparently does not need a metal path from there), so it does not prove that the pads are connected. The straps are verified by the script check and in the layout; the final proof is LVS in the GDS stage.
-- **Outputs with a realistic load**: with 10 pF on the board, the 16 mA SPI output pad needs 2.86 ns; the SPI output budget is still met (+0.79 ns). The three 4 mA outputs (`cpu_trap_o`, `spi_mode_o[1:0]`) make 9.2 ns edges, above the 3.5 ns limit of the pad library: 4 mA pads only suit small loads (about 3 pF). These outputs are slow status signals (no timing requirement), but the edges are too slow for the library; fix: 16 mA pads, or a smaller board load.
+- **Output pad choice (10 pF on the board)**: the rule is "the weakest pad that meets the requirement in every corner". Edge time (slew) at 10 pF, limit 3.5 ns (the library default):
+
+  | Pad | typ | slow | |
+  |---|---|---|---|
+  | 4 mA | 9.2 ns | worse | too weak; only for about 3 pF |
+  | 16 mA | 2.5 ns | 3.8 ns | slightly too slow in the slow corner |
+  | 30 mA | 1.6 ns | 2.5 ns | **used for all 7 outputs** |
+
+  The stronger pad costs no area (all are 80 × 180 µm) and hardly any power (charging 10 pF needs the same energy). It hardly makes the output earlier either (30 mA vs 16 mA: about 0.2 ns), its benefit is the slew. Ground bounce (supply noise from fast current changes through the bond wire inductance) is small with 7 outputs and 4 IOVSS pads (estimate: about 40 mV). Board recommendation: on traces longer than about 4 cm, a 22–33 Ω series resistor next to the chip damps ringing from the fast edges. For the receiving chip the pad size makes no difference: it sees the same 0 V / 3.3 V levels.
 - **Timing is about the same**: the worst paths are inside the core. The clock now comes through `pad_clk_i` (about 0.25 ns more latency), but that delay is the same for all flip-flops, so it does not change the skew. The small difference after CTS/grt comes from the optimizer taking slightly different decisions.
-- **Open**: the bond pads (the opening in the passivation for the bond wire) and the seal ring are added in the GDS stage; the 4 mA output slews (see above).
+- **Open**: the bond pads (the opening in the passivation for the bond wire) and the seal ring are added in the GDS stage.
 
 To look at the pad ring in the GUI: `load_checkpoint 2_pdn`, then `gui::zoom_to 0 0 700 700` (lower left corner: corner cell, power pads, fillers, the straps from the core ring to the pad rails). `gui::highlight_net IOVDD` shows one of the four rings.

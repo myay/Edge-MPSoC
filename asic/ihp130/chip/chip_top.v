@@ -8,7 +8,10 @@
 //
 //   input pads   sg13g2_IOPadIn:       pad (from outside) -> p2c (to core)
 //   output pads  sg13g2_IOPadOut*mA:   c2p (from core)    -> pad (to outside)
-//                4 mA for slow status outputs, 16 mA for the SPI data outputs
+//                30 mA for all outputs: the only output pad whose edges stay
+//                below the 3.5 ns slew limit at 10 pF in the slow corner
+//                (16 mA: 3.8 ns, 4 mA: far above). All three sizes have the
+//                same footprint (80 x 180 um).
 //
 // Power pads (VDD/VSS for the core, IOVDD/IOVSS for the pad ring), corner
 // cells and pad fillers have no signal pins: they are added in the floorplan
@@ -82,13 +85,13 @@ module chip_top (
    sg13g2_IOPadIn pad_spi_sdi3_i (.pad(spi_sdi3_i), .p2c(spi_sdi3_i_core));
 
    // Output pads
-   sg13g2_IOPadOut4mA pad_spi_mode_o_0 (.c2p(spi_mode_o_0_core), .pad(\spi_mode_o[0] ));
-   sg13g2_IOPadOut4mA pad_spi_mode_o_1 (.c2p(spi_mode_o_1_core), .pad(\spi_mode_o[1] ));
-   sg13g2_IOPadOut16mA pad_spi_sdo0_o (.c2p(spi_sdo0_o_core), .pad(spi_sdo0_o));
-   sg13g2_IOPadOut16mA pad_spi_sdo1_o (.c2p(spi_sdo1_o_core), .pad(spi_sdo1_o));
-   sg13g2_IOPadOut16mA pad_spi_sdo2_o (.c2p(spi_sdo2_o_core), .pad(spi_sdo2_o));
-   sg13g2_IOPadOut16mA pad_spi_sdo3_o (.c2p(spi_sdo3_o_core), .pad(spi_sdo3_o));
-   sg13g2_IOPadOut4mA pad_cpu_trap_o (.c2p(cpu_trap_o_core), .pad(cpu_trap_o));
+   sg13g2_IOPadOut30mA pad_spi_mode_o_0 (.c2p(spi_mode_o_0_core), .pad(\spi_mode_o[0] ));
+   sg13g2_IOPadOut30mA pad_spi_mode_o_1 (.c2p(spi_mode_o_1_core), .pad(\spi_mode_o[1] ));
+   sg13g2_IOPadOut30mA pad_spi_sdo0_o (.c2p(spi_sdo0_o_core), .pad(spi_sdo0_o));
+   sg13g2_IOPadOut30mA pad_spi_sdo1_o (.c2p(spi_sdo1_o_core), .pad(spi_sdo1_o));
+   sg13g2_IOPadOut30mA pad_spi_sdo2_o (.c2p(spi_sdo2_o_core), .pad(spi_sdo2_o));
+   sg13g2_IOPadOut30mA pad_spi_sdo3_o (.c2p(spi_sdo3_o_core), .pad(spi_sdo3_o));
+   sg13g2_IOPadOut30mA pad_cpu_trap_o (.c2p(cpu_trap_o_core), .pad(cpu_trap_o));
 
    // The core
    soc i_soc (
