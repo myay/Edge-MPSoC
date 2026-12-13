@@ -110,6 +110,20 @@ define_pdn_grid -name sram -macro -cells RM_IHPSG13_1P_1024x64_c2_bm_bist \
    -voltage_domains CORE -grid_over_boundary
 add_pdn_connect -grid sram -layers {Metal4 TopMetal2}
 
+# DMA FIFO macros (RM_IHPSG13_2P_64x32, 703 x 75 um): too low for the scheme
+# above. The TopMetal2 stripes are 75.6 um apart per net, and the array supply
+# VDDARRAY! only covers a 21 um strip of the macro: a stripe may miss it.
+# So these macros get their own horizontal Metal5 stripes (not blocked by the
+# macro, which only uses Metal1-Metal4), VDD and VSS every 15 um, connected
+#   down: to the Metal4 power pins of the macro
+#   up:   to the vertical TopMetal1 stripes of the core grid (about 9 per net
+#         cross each macro)
+define_pdn_grid -name fifo_sram -macro -cells RM_IHPSG13_2P_64x32_c2 \
+   -voltage_domains CORE
+add_pdn_stripe -grid fifo_sram -layer Metal5 -width 2.0 -pitch 15.0 -offset 3.0
+add_pdn_connect -grid fifo_sram -layers {Metal4 Metal5}
+add_pdn_connect -grid fifo_sram -layers {Metal5 TopMetal1}
+
 # -----------------------------------------------------------------------------
 # Step 4: build the grid
 # -----------------------------------------------------------------------------

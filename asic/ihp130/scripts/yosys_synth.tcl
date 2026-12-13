@@ -31,10 +31,16 @@ if {![file exists $lib]} {
    error "Liberty file not found: $lib (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
 }
 
-# IHP SRAM macro (1024 x 64 bit = 8 KB), used in sram/sram_behavioral_ihp.sv
-set sram_lib "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_typ_1p20V_25C.lib"
-if {![file exists $sram_lib]} {
-   error "Liberty file not found: $sram_lib (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
+# IHP SRAM macros (README, section Memories):
+#   RM_IHPSG13_1P_1024x64_c2_bm_bist  1024 x 64 bit, main SRAMs (sram/sram_behavioral_ihp.sv)
+#   RM_IHPSG13_2P_64x32_c2            64 x 32 bit, two ports, DMA FIFOs (sram/dma_fifo_mem_ihp.sv)
+set sram_libs {}
+foreach m {RM_IHPSG13_1P_1024x64_c2_bm_bist RM_IHPSG13_2P_64x32_c2} {
+   set f "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_sram/lib/${m}_typ_1p20V_25C.lib"
+   if {![file exists $f]} {
+      error "Liberty file not found: $f (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
+   }
+   lappend sram_libs $f
 }
 
 # Cells synthesis must not use (special purpose):
@@ -56,7 +62,7 @@ puts " Yosys synthesis"
 puts "   Top:        $top"
 puts "   Filelist:   $filelist"
 puts "   Liberty:    $lib"
-puts "   SRAM:       $sram_lib"
+puts "   SRAM:       [join $sram_libs "\n               "]"
 puts "   Clock:      $clk_ps ps"
 puts "   Reports:    $report_dir"
 puts "========================================================"
@@ -65,9 +71,10 @@ puts "========================================================"
 # Step 1: read the design
 #   - SystemVerilog frontend: yosys-slang (-F: paths relative to the .f file)
 #   - SYNTHESIS hides simulation-only code
-#   - SRAMs: the filelist selects sram/sram_behavioral_ihp.sv, a wrapper around
-#     the IHP SRAM macro. The macro is loaded first from its liberty as a
-#     blackbox (-lib: name and ports only), so slang can resolve it.
+#   - SRAMs: the filelist selects sram/sram_behavioral_ihp.sv (main SRAMs) and
+#     the DMA copies in dma/ with sram/dma_fifo_mem_ihp.sv (FIFOs), wrappers
+#     around IHP SRAM macros. The macros are loaded first from their liberty as
+#     blackboxes (-lib: name and ports only), so slang can resolve them.
 #   - SPI clock inverter/mux: the filelist selects cells/pulp_clock_*.sv, which
 #     instantiate fixed IHP cells. So the IHP standard cells are loaded here
 #     too (as blackboxes: names and ports only).
@@ -77,7 +84,7 @@ puts "========================================================"
 # -----------------------------------------------------------------------------
 
 yosys read_liberty -lib $lib
-yosys read_liberty -lib $sram_lib
+foreach f $sram_libs { yosys read_liberty -lib $f }
 yosys read_slang -F $filelist -D SYNTHESIS --top $top
 yosys hierarchy -check -top $top
 
@@ -145,7 +152,9 @@ yosys select -assert-none t:\$_*
 # Cell statistics; with -liberty it also adds up the cell areas (in um^2),
 # here for the standard cells and the SRAM macros.
 # tee -o writes the output into the report file as well.
-yosys tee -o "$report_dir/03_mapped_stat.rpt" stat -liberty $lib -liberty $sram_lib
+set stat_libs [list -liberty $lib]
+foreach f $sram_libs { lappend stat_libs -liberty $f }
+yosys tee -o "$report_dir/03_mapped_stat.rpt" stat {*}$stat_libs
 
 # Write the gate-level netlist (input for OpenSTA / OpenROAD). The options
 # keep it plain for other tools: no attributes (-noattr), no expressions

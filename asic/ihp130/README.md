@@ -163,11 +163,64 @@ asic/
 │   ├── cells/
 │   │   ├── pulp_clock_inverter.sv  SPI clock inverter as fixed IHP cell
 │   │   └── pulp_clock_mux2.sv      SPI clock mux as fixed IHP cell
+│   ├── dma/
+│   │   ├── axi_dma_rd.sv      ASIC copy of modules/dma/axi_dma_rd.sv (FIFO data in SRAM macros)
+│   │   └── axi_dma_wr.sv      ASIC copy of modules/dma/axi_dma_wr.sv (FIFO data in SRAM macros)
 │   └── sram/
-│       └── sram_behavioral_ihp.sv  SRAM wrapper around the IHP macro
+│       ├── sram_behavioral_ihp.sv  main SRAM wrapper around the IHP macro
+│       └── dma_fifo_mem_ihp.sv     DMA FIFO data memory: IHP two-port macros
 ```
 
 ## Memories (IHP SRAM macros)
+
+### All memories in the design
+
+Every array in the RTL (`reg [W-1:0] mem [D-1:0]`) becomes a memory. Synthesis builds it from flip-flops plus multiplexers unless an SRAM macro is used instead. The list below is complete; it was made by stopping Yosys right after it recognizes the memories (`read_slang`, `hierarchy`, `proc`, `memory_collect`) and listing all memory cells with depth, width and ports. The last column says which memories use IHP SRAM macros.
+
+| Memory | Depth × width | Bits | Ports (per cycle) | Implementation |
+|---|---|---|---|---|
+| Executable SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
+| Data SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
+| NPU write DMA FIFO, data (`out_fifo_wdata`) | 32 × 64 | 2,048 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
+| NPU read DMA FIFO, data (`out_fifo_tdata`) | 32 × 64 | 2,048 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
+| Data sampler write DMA FIFO, data (`out_fifo_wdata`) | 32 × 64 | 2,048 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
+| PicoRV32 register file (`cpuregs`) | 32 × 32 | 1,024 | 2 reads + 1 write | flip-flops (see below) |
+| DMA FIFO byte enables (`out_fifo_wstrb`, `out_fifo_tkeep`), 3× | 32 × 8 | 256 each | 1 read + 1 write | flip-flops |
+| AXI-Lite response buffers, data (`axil_resp_buffer_rdata`), 2× | 2 × 32 | 64 each | 1 read + 3 writes | flip-flops |
+| DMA FIFO last flags (`out_fifo_wlast`, `out_fifo_tlast`, `status_fifo_last`), 4× | 32 × 1 | 32 each | 1–2 reads + 1 write | flip-flops |
+| AXI-Lite response flags (`axil_resp_buffer_is_wr`, `_err`), 4× | 2 × 1 | 2 each | 1 read + 4 writes | flip-flops |
+
+Notes:
+- **FIFOs:** a FIFO reads and writes in the same cycle, so it needs a two-port macro (`2P`). The IHP 2P macros have at least 64 rows, so half of each macro is unused (the FIFO has 32 entries). Only the 64-bit data part goes into macros; byte enables (256 bits) and last flags (32 bits) of the same FIFO stay flip-flops. The FIFO flip-flops are about 31 % of the chip power (38 mW of 122 mW, typical corner, after CTS), because every flip-flop is clocked in every cycle, while a macro only uses power on an access.
+- **Register file:** 1024 bits, but it needs two reads per cycle. With macros this means two two-port macros with the same content (more area than the flip-flops), and the macro clock-to-output delay (about 3 ns) would be in the CPU's critical path. It stays flip-flops.
+- **How the FIFO macros get in:** see [DMA FIFO macros](#dma-fifo-macros) below.
+
+Where the macros come from: the IHP PDK ships a fixed set of SRAM macros in `libs.ref/sg13g2_sram/` (single-port `1P_...` and two-port `2P_...`, from 64 × 16 up to 8192 × 32 bit). In industry a *memory compiler* from the foundry or an IP vendor generates a macro for exactly the needed size; with the open PDK we pick the closest size from the list. Every macro comes with the views the flow needs: `lef/` (size and pins, for place & route), `lib/` (timing and power per corner, for synthesis and STA), `verilog/` (simulation model) and `gds/` (layout, for the final GDS).
+
+### DMA FIFO macros
+
+The FIFO memories are written directly inside `modules/dma/axi_dma_wr.sv` and `axi_dma_rd.sv` (third-party DMA, `reg [63:0] out_fifo_wdata [31:0]`): there is no memory module that the filelist could swap. The ASIC flow therefore uses its own copies, `dma/axi_dma_wr.sv` and `dma/axi_dma_rd.sv` (same module names), selected in `sources_asic.f`. The only change: the 64-bit FIFO data array and its output register are replaced by the wrapper `sram/dma_fifo_mem_ihp.sv`; all changed lines are marked `ASIC:`. The FPGA and simulation sources stay unchanged; if the original DMA files change, the change has to be applied to the copies as well (`diff modules/dma/axi_dma_wr.sv asic/ihp130/dma/axi_dma_wr.sv` shows the ASIC part).
+
+Explicit instantiation instead of letting synthesis infer the macro: the macro is visible in the RTL, it is simulated together with the RTL, and it cannot silently disappear when a tool or attribute changes.
+
+`dma_fifo_mem_ihp`: 2 macros `RM_IHPSG13_2P_64x32_c2` side by side (bits 31:0 and 63:32), both ports on the system clock:
+
+| FIFO in the RTL | Macro (per 32-bit slice) |
+|---|---|
+| write `mem[wr_ptr] <= data` when not full and valid | port A: `A_MEN = A_WEN = we`, `A_ADDR = {0, wr_ptr}` |
+| read `out_reg <= mem[rd_ptr]` when not empty and the output is free | port B: `B_MEN = B_REN = re`, `B_DOUT` = the output register |
+| `out_reg` holds its value between reads | `B_DOUT` holds its value between reads |
+| 32 entries | 64 words: upper half unused |
+| – | `A_DLY`, `B_DLY` tied to 1 (IHP datasheet) |
+
+The FIFO never reads the entry it writes in the same cycle (read needs "not empty", write "not full"), so there is no read/write collision on the macro. Only difference: after reset the macro output is undefined until the first read (the RTL register starts at 0); the DMA uses it only together with `valid`.
+
+Verification (Verilator, IHP macro model `RM_IHPSG13_2P_64x32_c2.v` with `-DFUNCTIONAL`):
+
+- **SoC testbench** (`modules/soc_top/soc_tb.sv`) with the ASIC DMA copies: every data beat at the outputs of all three DMAs (20 beats) identical to the original, same values and same cycles; NPU DMA check passes.
+- **Lockstep test**, original DMA and ASIC copy side by side with the same random inputs (descriptors, data, random back-pressure), all outputs compared in every cycle: 200,000 cycles per DMA, 0 mismatches (145k / 172k valid output cycles; the FIFO fills up to 18 entries, as the DMA stops accepting data at half full). A deliberately broken read enable is detected (1,846 mismatches), so the test does see errors.
+
+### Main SRAMs
 
 The SoC has two memories (executable and data SRAM), each 1024 words × 64 bit = 8 KB. In simulation and on the FPGA they use the behavioral model `modules/sram_node/sram_behavioral.sv`. In an ASIC this model would turn into about 65,000 flip-flops per memory, so a pre-built SRAM macro is used instead.
 
@@ -259,7 +312,10 @@ The floorplan decides the "map" of the chip before any standard cell is placed:
 1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm core only, 2200 µm with pads); the core is the inner area for cells, `CORE_MARGIN` (30 µm, with pads 230 µm) away from the edge. The margin stays free for the power ring and pins (or the pad ring).
 2. **Rows and tracks**: the core is filled with rows of `CoreSite` (0.48 × 3.78 µm, from the cell LEF): every standard cell is one row high. `make_tracks` creates the routing grid per metal layer from the tech LEF.
 3. **Pad ring** (only with pads): `scripts/or_padring.tcl`, see [Whole chip with I/O pad ring](#whole-chip-with-io-pad-ring-pads1).
-4. **SRAM macros**: placed by hand, side by side at the top edge of the core, 10 µm from the core edge. Orientation R0 puts their signal pins (bottom edge, Metal2) towards the standard cells. `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo). The distance to the core edge equals the halo, so no narrow strips of rows remain between macro and core edge: such strips would get no power stripe (the power grid stage fails with `PDN-0179`).
+4. **SRAM macros**: placed by hand. Both macro types have all signal pins on the bottom edge (Metal2), and the pins must face standard cells.
+   - Main SRAMs (784 × 336 µm, 2×): side by side at the top edge of the core, 10 µm from the core edge, orientation R0 (pins towards the standard cells below).
+   - DMA FIFO macros (703 × 75 µm, 6× = 3 FIFOs × 2): a band at the bottom of the core, one FIFO per row, right-aligned (the free column on the left connects the logic above and below the band), 100 µm corridor between the two macros of a row. Row 1 (bottom, NPU read FIFO) is mirrored (`MX`, pins on top), then a 100 µm channel of standard cells, row 2 (NPU write FIFO, `R0`, pins down into the channel) and row 3 (data sampler FIFO) back to back with row 2 (`MX`, pins up into the core). Rows 2 and 3 have no pins on their facing edges, so only the two halos (2 × 10 µm) are between them. The two NPU FIFOs share the channel because their logic belongs together; see the lessons in [Effect of the FIFO macros](#effect-of-the-fifo-macros).
+    `cut_rows` removes the rows below the macros plus a 10 µm keep-out ring (halo). The distance to the core edge equals the halo, so no narrow strips of rows remain between macro and core edge: such strips would get no power stripe (the power grid stage fails with `PDN-0179`).
 
 #### Routing tracks
 
@@ -295,7 +351,7 @@ The transistors are all in one plane at the bottom of the chip. Millions of conn
 - **Minimum width and spacing** are design rules from the foundry: limits of lithography and etching, yield, and reliability (current density, electromigration). They are in the design rule manual and are checked by DRC.
 - **Track pitch** is set by whoever builds the digital library and routing setup (here IHP, in the tech LEF): a routing grid that respects the design rules and fits the standard cell dimensions.
 
-Result (typ netlist):
+Result (typ netlist, core only, before the FIFO macros):
 
 | | |
 |---|---|
@@ -318,6 +374,7 @@ Every cell needs VDD and VSS. Power comes in from outside and travels down throu
 | Via stacks | Metal2 … Metal5 | bring it down |
 | Rails | Metal1, 0.44 µm, along every row | the cells touch them with their VDD/VSS pins |
 | SRAM connection | via stacks TopMetal2 → Metal4 | the SRAM power pins (`VDD!`, `VSS!`, `VDDARRAY!`) are vertical Metal4 stripes; the TopMetal2 stripes cross them |
+| FIFO macro connection | own Metal5 stripes (horizontal, 2 µm, VDD and VSS every 15 µm) over each FIFO macro, vias down to Metal4 and up to TopMetal1 | the FIFO macros are only 75 µm high and `VDDARRAY!` covers only a 21 µm strip: the TopMetal2 stripes (75.6 µm apart per net) could miss it. Checked: every FIFO macro has 32–64 vias on `VDDARRAY!` |
 
 Steps in `scripts/or_pdn.tcl`:
 
@@ -385,11 +442,12 @@ After placement some outputs drive hundreds of loads spread over the die. Every 
 1. **Timing before repair** (`reports/5_repair_before/`), with estimated wires.
 2. **`buffer_ports`**: a buffer behind every input port and in front of every output port. Nets driven directly by a port (e.g. `rst_ni` → thousands of flip-flops) are otherwise not repaired.
 3. **`repair_tie_fanout`**: synthesis created one tie-high and one tie-low cell for the whole chip. Every constant input now gets its own tie cell next to it.
-4. **`repair_design`**: buffer trees on nets with too many or too distant loads, stronger cells where needed.
-5. **Detailed placement again** (the new cells need legal positions), then timing again.
-6. **`global_connect`**: the new cells' VDD/VSS pins are put on the power nets (the rules from the pdn stage are stored in the checkpoint). Every stage that adds cells does this.
+4. **Buffers at the SRAM macro outputs** (320: 2 × 64 main SRAM + 6 × 32 FIFO outputs): a `sg13g2_buf_4` right in front of every macro output pin, 15 µm from the macro edge (outside the 10 µm halo), marked `dont_touch`. A macro output may only drive 0.06 pF, and the wire from a macro to its logic can make a long detour around the macros. The placer and `repair_design` do not see such detours (they estimate every wire as a straight Steiner tree), so without the buffers the macro outputs had max-capacitance violations after global routing. Their power pins are connected (`global_connect`) before `dont_touch` is set, because `global_connect` skips `dont_touch` cells (warning `ODB-0383`, suppressed in `or_setup.tcl`).
+5. **`repair_design -slew_margin 20 -cap_margin 20`**: buffer trees on nets with too many or too distant loads, stronger cells where needed. The margins make it repair as if the limits were 20 % tighter: the real routes are longer than the estimate, and without margins up to 112 SRAM inputs (slew limit 0.48 ns) were above the limit after global routing. The same margins are used in the repair after global routing (`or_grt.tcl`).
+6. **Detailed placement again** (the new cells need legal positions), then timing again.
+7. **`global_connect`**: the new cells' VDD/VSS pins are put on the power nets (the rules from the pdn stage are stored in the checkpoint). Every stage that adds cells does this.
 
-Results (typical corner, estimated wires):
+Results (typical corner, estimated wires; before the FIFO macros, without the macro output buffers and margins; current numbers in [Effect of the FIFO macros](#effect-of-the-fifo-macros)):
 
 | | After placement | After repair |
 |---|---|---|
@@ -474,11 +532,11 @@ The plan for the wires. The core is divided into a coarse grid of tiles (gcells,
 1. **Routing layers**: signals and clocks on Metal2–Metal5. Metal1 is used inside the cells (the router only uses it to reach the pins), TopMetal1/2 carry the power grid. `set_global_routing_layer_adjustment 0.1`: only 90 % of the tracks count as capacity, the rest is a reserve for detailed routing.
 2. **`global_route`**: every net gets a path through the gcells. Congestion = more wires want to pass a gcell than it has tracks (demand > capacity); the excess is the overflow, which the router removes by detours in iterations.
 3. **Timing with the planned wires**: `estimate_parasitics -global_routing` uses the routed length and the actual layers of every net, instead of one average layer.
-4. **Repair again**: `repair_design` and `repair_timing` with the better wire data; incremental routing (`-start_incremental` / `-end_incremental`) only reroutes the nets that change.
+4. **Repair again**: `repair_design` (with the 20 % margins, see repair) and `repair_timing` with the better wire data; incremental routing (`-start_incremental` / `-end_incremental`) only reroutes the nets that change.
 5. **Antennas**: during manufacturing, metal connected only to a gate collects charge from the plasma etching and can damage the thin gate oxide. `repair_antennas` fixes violations with jumpers (a short detour to a higher layer, so the long lower piece is not connected to the gate while it is etched) and diodes (`sg13g2_antennanp`, drains the charge); `check_antennas` verifies.
 6. Final timing, `global_connect` for the new cells, route guides (`7_grt.guide`).
 
-Results (typical corner):
+Results (typical corner, core only, before the FIFO macros; current numbers in [Effect of the FIFO macros](#effect-of-the-fifo-macros)):
 
 | | After CTS (estimated wires) | Global routing, before repair | After repair + antennas |
 |---|---|---|---|
@@ -527,7 +585,7 @@ To see a strap: `load_checkpoint 2_pdn`, `gui::zoom_to 480 120 600 240` (VDD pad
 
 Changes in the other stages with pads: die 2200 µm and core margin 230 µm (180 µm pads + 50 µm for the power ring and the wires from the pads; the core keeps its size), the PDN ring is connected to the pad rails by straps instead of being the supply pins, the pin stage is skipped, and all timing and power includes the pad cells (corner `PNR_CORNER` also selects the pad library: 3.3 V typ, 3.0 V slow, 3.6 V fast).
 
-Results, core only vs. whole chip (typical corner):
+Results, core only vs. whole chip (typical corner, both before the FIFO macros; current numbers in [Effect of the FIFO macros](#effect-of-the-fifo-macros)):
 
 | | Core only (`PADS=0`) | Whole chip (`PADS=1`) |
 |---|---|---|
@@ -563,3 +621,38 @@ Results, core only vs. whole chip (typical corner):
 - **Open**: the bond pads (the opening in the passivation for the bond wire) and the seal ring are added in the GDS stage.
 
 To look at the pad ring in the GUI: `load_checkpoint 2_pdn`, then `gui::zoom_to 0 0 700 700` (lower left corner: corner cell, power pads, fillers, the straps from the core ring to the pad rails). `gui::highlight_net IOVDD` shows one of the four rings.
+
+### Effect of the FIFO macros
+
+Whole chip (`PADS=1`), typical corner, before (all FIFO memories as flip-flops) and after (FIFO data in 6 × `RM_IHPSG13_2P_64x32_c2`, see [DMA FIFO macros](#dma-fifo-macros)). Power with the default switching activity of `report_power`.
+
+| | Before | After |
+|---|---|---|
+| Flip-flops (synthesis) | 13,023 | **6,698** |
+| Standard cells (synthesis) | 59,742, 1.094 mm² | **33,644, 0.607 mm²** |
+| SRAM macros | 2, 0.528 mm² | 8, 0.844 mm² |
+| Total cell area (synthesis) | 1.622 mm² | **1.450 mm²** |
+| Standard cells after grt | 81,355 | **44,133** |
+| Wire length (global routing) | 4.67 m | **2.88 m** |
+| Power after CTS | 122 mW | **72 mW (−41 %)** |
+| – sequential (flip-flops) | 72.7 mW | 37.1 mW |
+| – clock tree | 26.2 mW | 13.8 mW |
+| – combinational | 17.4 mW | 12.9 mW |
+| – macros | 5.3 mW | 8.0 mW |
+| IR drop VDD / VSS (after placement) | 26.8 / 24.9 mV | **16.4 / 15.5 mV** |
+| Setup slack after CTS (estimated wires) | −0.096 ns | +0.015 ns |
+| Setup / hold slack after grt and repair | −0.046 / +0.070 ns | −0.073 ns (1 endpoint) / +0.063 ns |
+| Max slew / max cap violations after grt | 3 / 1 | 1 / 0 |
+| Antenna violations → fixed | 156 → 0 | 115 → 0 |
+| Corners at 7_grt (estimated wires): typ setup, fast hold, slow setup | +0.417, −0.001, −5.162 ns | +0.410, −0.009, −5.137 ns |
+
+- **Power −41 %**: half of the flip-flops are gone, and with them half of the clock tree (fewer clock sinks, fewer clock buffers). The 6 FIFO macros add 2.7 mW. Flip-flop power is mostly the internal power of the clock input, which switches every cycle, so this saving does not depend much on the assumed switching activity.
+- **Area**: less cell area (−0.17 mm²), but the core and die stay the same: the core was already large enough, and the pad ring sets the die size.
+- **Timing**: about the same; the FIFO macros are not on the critical paths. The fast-corner hold violation (−0.009 ns, `spi_cs_i` → reset of an SPI flip-flop) and the slow corner are for the final multi-corner step.
+
+Lessons from the floorplan (two iterations):
+
+1. **Placement does not see macros as walls.** In the first floorplan the data sampler FIFO shared the channel with the NPU read FIFO, and the NPU write FIFO faced the core above. The placer put logic of the NPU write FIFO into the channel, on the wrong side of two macro rows: the real wires make a detour around the macros, which the placer and `repair_design` do not see (they estimate wires as straight lines). Result after global routing: 112 slew violations (84 at FIFO macro pins, the rest at the main SRAM inputs) and 34 capacitance violations (at FIFO macro outputs); slew up to 1.28 ns vs. the 0.48 ns limit. Fix: the two NPU FIFOs share the channel (their logic belongs together), the data sampler FIFO faces the core, and a 100 µm corridor between the two macros of each row.
+2. **Repair with margins** (`-slew_margin 20 -cap_margin 20`): nets just below a limit with estimated wires end up above it with real routes; the SRAM inputs (0.48 ns limit) are the first to fail.
+3. **Buffers at the macro outputs**: a macro output may only drive 0.06 pF; a buffer right at the pin isolates it from the long wire.
+

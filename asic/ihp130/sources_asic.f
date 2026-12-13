@@ -160,8 +160,11 @@
 // npu  
 ../../modules/npu_wrapper/regs/generated/npu_wrapper_regs_pkg.sv   
 ../../modules/npu_wrapper/regs/generated/npu_wrapper_regs.sv
-../../modules/dma/axi_dma_rd.sv
-../../modules/dma/axi_dma_wr.sv
+// ASIC copies of ../../modules/dma/axi_dma_{rd,wr}.sv: FIFO data memory as IHP
+// SRAM macros (dma_fifo_mem_ihp)
+sram/dma_fifo_mem_ihp.sv
+dma/axi_dma_rd.sv
+dma/axi_dma_wr.sv
 ../../modules/npu_wrapper/npu_wrapper.sv 
 
 // data sampler

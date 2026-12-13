@@ -77,7 +77,7 @@ report_timing_stage 7_grt_before "after global routing, before repair"
 # -----------------------------------------------------------------------------
 
 global_route -start_incremental
-repair_design
+repair_design -slew_margin 20 -cap_margin 20   ;# margins: see or_repair.tcl
 repair_timing -setup -hold -hold_margin 0.05
 detailed_placement
 global_route -end_incremental -congestion_report_file "$dir/congestion_incremental.rpt"

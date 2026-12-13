@@ -52,6 +52,7 @@ set tech_lef  "$libs_ref/sg13g2_stdcell/lef/sg13g2_tech.lef"
 set cell_lefs [list \
    "$libs_ref/sg13g2_stdcell/lef/sg13g2_stdcell.lef" \
    "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_1P_1024x64_c2_bm_bist.lef" \
+   "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_2P_64x32_c2.lef" \
 ]
 if {$pads} { lappend cell_lefs "$libs_ref/sg13g2_io/lef/sg13g2_io.lef" }
 #   typ:  1.20 V,  25 C
@@ -71,6 +72,7 @@ switch $pnr_corner {
 set libs [list \
    "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_${stdcell_corner}.lib" \
    "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_${sram_corner}.lib" \
+   "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_2P_64x32_c2_${sram_corner}.lib" \
 ]
 if {$pads} {
    lappend libs "$libs_ref/sg13g2_io/lib/sg13g2_io_${io_corner}.lib"
@@ -79,6 +81,11 @@ if {$pads} {
 foreach f [concat [list $tech_lef] $cell_lefs $libs [list $sdc]] {
    if {![file exists $f]} { error "File not found: $f" }
 }
+
+# The buffers at the SRAM macro outputs (or_repair.tcl) are dont_touch. Each
+# later global_connect skips them with warning ODB-0383 (one per buffer and
+# stage); their power pins are already connected in the repair stage.
+suppress_message ODB 383
 
 # Placement site of the standard cells (from the cell LEF):
 # 0.48 um wide (one Metal2 track), 3.78 um high (one cell row)
