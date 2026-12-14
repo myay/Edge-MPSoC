@@ -1,6 +1,6 @@
 # Edge-MPSoC ASIC Flow (IHP SG13G2, 130 nm)
 
-This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, static timing analysis with OpenSTA, and place & route with OpenROAD up to global routing, for the whole chip including the I/O pad ring.
+This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, static timing analysis with OpenSTA, and place & route with OpenROAD up to detailed routing, extraction and final timing, for the whole chip including the I/O pad ring.
 
 ## Required tools
 
@@ -308,7 +308,7 @@ The flow can build two things (`PADS`):
 - **Whole chip** (`PADS=1`, default): top level `chip_top` (`chip/chip_top.v`), the core `soc` surrounded by a ring of I/O pads. This is what gets manufactured and bonded into a package. See [Whole chip with I/O pad ring](#whole-chip-with-io-pad-ring-pads1).
 - **Core only** (`PADS=0`): top level `soc`, the ports are simple pins at the die edge. Smaller and faster to run; this is how a block (an accelerator, a CPU) is built before it goes into a chip.
 
-The stage descriptions and results below were made with the core only (`PADS=0`); the core is identical in both, so they apply to the whole chip too. The differences with pads are in the pad ring section after stage 7.
+The stage descriptions and results below were made with the core only (`PADS=0`); the core is identical in both, so they apply to the whole chip too. The differences with pads are in the pad ring section after stage 9.
 
 To look at a checkpoint in the OpenROAD GUI (from `asic/ihp130`):
 
@@ -449,7 +449,7 @@ Every standard cell gets its final position, in two steps (ORFS `3_3_place_gp` a
 
 1. **Global placement** (`global_placement`): where roughly? Same algorithm as the helper placement in the pins stage, now with the pins fixed: wires pull connected cells together, density pushes crowded cells apart (target density 0.7: free space for wires and for buffers added later).
 2. **Detailed placement** (`detailed_placement`, `optimize_mirroring`): exactly where? Every cell moves as little as possible to a legal position: inside a row, on a site, no overlaps, in the row's orientation. Now the cells' VDD/VSS pins touch the rails. `check_placement` confirms it.
-3. **Timing with estimated wires**: `estimate_parasitics -placement` estimates every wire from the cell positions (resistance and capacitance per µm of Metal3 for signals, Metal5 for clocks, from the tech LEF), then STA runs again.
+3. **Timing with estimated wires**: `estimate_parasitics -placement` estimates every wire from the cell positions (resistance and capacitance per µm: calibrated averages for signal and clock wires from ORFS `setRC.tcl`, see stage 9), then STA runs again.
 4. **IR drop** (`analyze_power_grid`): the voltage at every node of the power grid, with the cells' power from STA (default switching activity).
 
 Results:
@@ -458,11 +458,11 @@ Results:
 |---|---|
 | Legalization | all 33,644 cells placed; average move 2.8 µm, max 90.3 µm |
 | Wire length (HPWL) | 1.34 m after global placement, 1.41 m after legalization and mirroring |
-| Setup slack (typ) | −42.7 ns (pre-layout STA: −20.3 ns) |
-| Hold slack (typ) | −0.56 ns (no clock tree yet) |
-| IR drop VDD / VSS | 1.7 mV / 1.7 mV worst case (0.14 % of 1.2 V), total power 62 mW |
+| Setup slack (typ) | −144.4 ns (pre-layout STA: −20.3 ns) |
+| Hold slack (typ) | −0.54 ns (no clock tree yet) |
+| IR drop VDD / VSS | 5.4 mV / 9.0 mV worst case (0.45 % / 0.75 % of 1.2 V), total power 70 mW |
 
-- **Timing got worse**: the wires add capacitance. The worst path starts at the reset input driving 3,477 loads (16.2 ns) and an inverter driving 111 loads (25.1 ns). The repair stage (buffer trees) fixes this.
+- **Timing got worse**: the wires add resistance and capacitance. The worst path starts at the reset input driving 3,477 loads (41.0 ns) and an inverter driving 111 loads (77.9 ns). The repair stage (buffer trees) fixes this.
 - **IR drop is far below the usual 5 % limit**: the power grid is stronger than needed; fewer stripes would leave more room for signal wires. (The power estimate uses default switching activity.)
 - **The cells cluster below the main SRAMs** and reach down through the corridor between the FIFO macros into the channel (DMA logic next to the FIFO pins); large areas on the left and right stay empty: the die is larger than this design needs.
 
@@ -484,24 +484,24 @@ Results (typical corner, estimated wires, core only):
 
 | | After placement | After repair |
 |---|---|---|
-| Worst setup slack | −42.7 ns | **−3.32 ns** |
-| Total negative slack | −95,232 ns | −602 ns |
-| Max slew / max cap violations | 13,376 / 280 | 0 / 0 |
-| Worst hold slack | −0.56 ns | −0.56 ns (fixed after CTS) |
-| Standard cells | 33,644 | 42,368 |
-| Std cell utilization (core − macros) | 27.8 % | 30.9 % |
+| Worst setup slack | −144.4 ns | **−6.85 ns** |
+| Total negative slack | −301,314 ns | −3,904 ns |
+| Max slew / max cap violations | 18,056 / 400 | 9 / 0 |
+| Worst hold slack | −0.54 ns | −0.54 ns (fixed after CTS) |
+| Standard cells | 33,644 | 42,503 |
+| Std cell utilization (core − macros) | 27.8 % | 31.0 % |
 
-- **4,599 buffers in 1,066 nets**, plus the 320 macro output buffers: the high-fanout nets are now buffer trees (each buffer drives at most about 8 loads).
+- **4,734 buffers in 1,117 nets**, plus the 320 macro output buffers: the high-fanout nets are now buffer trees (each buffer drives at most about 8 loads).
 - **3,794 tie cells** (about 4 % of the standard cell area): the IHP library has no flip-flop without reset, so synthesis uses reset flip-flops with `RESET_B` tied to 1 for the 3,276 registers without reset. Each of them now has its own tie-high cell.
-- **The worst path is now real logic**: about 59 logic cells and 19 buffers in a row (13.0 ns), no more single slow stages. Fixing it is the job of `repair_timing` (after CTS) or of the RTL (pipelining).
-- **No slew or capacitance violations remain**, also not at the SRAM inputs with their tight 0.48 ns limit (20 % margin).
+- **The worst path is now real logic**: about 58 logic cells and 19 buffers in a row (16.5 ns), no more single slow stages. Fixing it is the job of `repair_timing` (after CTS) or of the RTL (pipelining).
+- **9 slew violations remain**, all at mask inputs (`A_BM`) of the main SRAMs, up to 0.54 ns against the tight 0.48 ns limit: one byte enable drives the 8 mask pins of its byte, spread along the macro edge, and with the calibrated wire resistance the far pins see slow edges. Small and not critical for timing; they stay until the end (stage 9: 1–2 at the typical corner).
 
 ### Stage 6: clock tree synthesis (cts)
 
 Until now the clocks were ideal: the edge reaches all flip-flops at the same moment. CTS builds a tree of clock buffers from each clock pin to every flip-flop, with low skew (the clock arrives everywhere at nearly the same time) and sharp edges. `scripts/or_cts.tcl` (ORFS `4_1_cts`):
 
 1. **`clock_tree_synthesis`**: one tree per clock net. Nearby flip-flops are grouped into clusters (up to 8, one buffer each), the clusters are connected by an H-tree. The IHP library has no special clock buffers: `sg13g2_buf_8` is used. The SPI clock tree is built behind the fixed clock inverter / mux cells.
-2. **Real clocks in STA** (`use_real_clocks` in `or_setup.tcl`): `set_propagated_clock`, and the clock uncertainty is reduced from 0.25 ns to 0.1 ns. In the SDC, 0.25 ns covers jitter *and* the expected skew of the future tree; now the real skew is computed, so only jitter and a margin remain. (With 0.25 ns, hold repair inserts 3,329 delay buffers instead of 414: the skew counted twice.) Every later stage calls `use_real_clocks` after loading, because `load_checkpoint` reads the SDC with ideal clocks again.
+2. **Real clocks in STA** (`use_real_clocks` in `or_setup.tcl`): `set_propagated_clock`, and the clock uncertainty is reduced from 0.25 ns to 0.1 ns. In the SDC, 0.25 ns covers jitter *and* the expected skew of the future tree; now the real skew is computed, so only jitter and a margin remain. (With 0.25 ns, hold repair inserts 2,516 delay buffers instead of 247: the skew counted twice.) Every later stage calls `use_real_clocks` after loading, because `load_checkpoint` reads the SDC with ideal clocks again.
 3. **`repair_clock_nets`**, detailed placement, reports: clock tree, latency, skew, timing before `repair_timing`.
 4. **`repair_timing -setup -hold`**: hold first (delay buffers on paths that are too fast, 0.05 ns margin), then setup (stronger cells on the slow paths, without breaking hold).
 5. Detailed placement, `global_connect`, final timing.
@@ -510,17 +510,17 @@ Results (typical corner, estimated wires):
 
 | | After repair | After CTS | After `repair_timing` |
 |---|---|---|---|
-| Worst setup slack | −3.32 ns | −3.17 ns | **+0.018 ns** |
-| Worst hold slack | −0.56 ns (ideal clock) | −0.48 ns | **+0.048 ns** |
-| Setup / hold violating endpoints | | 626 / 484 | 0 / 0 |
-| Standard cells | 42,368 | | 43,954 |
-| Std cell utilization (core − macros) | 30.9 % | | 32.4 % |
+| Worst setup slack | −6.85 ns | −6.72 ns | **−0.644 ns** |
+| Worst hold slack | −0.54 ns (ideal clock) | −0.37 ns | **+0.039 ns** |
+| Setup / hold violating endpoints | | 1,504 / 327 | 7 / 0 |
+| Standard cells | 42,503 | | 44,013 |
+| Std cell utilization (core − macros) | 31.0 % | | 32.5 % |
 
-- **Clock trees**: 1,032 clock buffers (`sg13g2_buf_8`), 113 dummy loads (balance the load of clock nets). `sys_clk`: 6,213 sinks (6,199 flip-flops and 14 macro clock pins) in 783 clusters, 4–5 buffer levels, latency 0.53–0.68 ns, **skew 0.12 ns** (worst pair: flip-flop → data sampler FIFO macro).
-- **Setup at 100 MHz is met**: `repair_timing` needed only 57 resized cells and 30 buffers on the worst paths.
-- **Hold**: 414 delay buffers on 484 endpoints that were too fast.
-- Module table after CTS (`scripts/or_modules.tcl`): the clock tree is 1.7 % of the area.
-- **Clock power**: the clock tree buffers use **19 % of the power** (13.5 of 71 mW, typical corner, `report_power` with default activities), with only 1.7 % of the area: the clock switches every cycle, normal signals much less often. The flip-flops (52 %) also spend most of their internal power on their clock input.
+- **Clock trees**: 1,028 clock buffers (`sg13g2_buf_8`), 161 dummy loads (balance the load of clock nets). `sys_clk`: 6,213 sinks (6,199 flip-flops and 14 macro clock pins) in 785 clusters, 4–5 buffer levels, latency 0.80–1.12 ns, **skew 0.31 ns** (worst pair: flip-flop → data sampler FIFO macro; the 14 macro clock pins have their own small tree and get the edge earliest).
+- **Setup at 100 MHz is not quite met**: `repair_timing` resized 168 cells and inserted 71 buffers on the worst paths; 7 endpoints remain, worst −0.64 ns (warning `RSZ-0062`: unable to repair all setup violations). These are the long logic paths of the repair stage; the repair after global routing tries again.
+- **Hold**: 247 delay buffers on 327 endpoints that were too fast.
+- Module table after CTS (`scripts/or_modules.tcl`): the clock tree is 1.8 % of the area.
+- **Clock power**: the clock tree buffers use **20 % of the power** (15.2 of 76 mW, typical corner, `report_power` with default activities), with only 1.8 % of the area: the clock switches every cycle, normal signals much less often. The flip-flops (49 %) also spend most of their internal power on their clock input.
 - **Clock routing** comes in the routing stage: clock nets are usually routed with special rules (wider wires or extra spacing, higher layers) so they are robust against crosstalk.
 
 #### Which corner? (`./run.sh corners`)
@@ -529,12 +529,12 @@ All place & route stages optimize at the typical corner only. "Timing met" alway
 
 | Corner | Setup WNS | Setup violating endpoints | Hold WNS | Hold violating endpoints | Power |
 |---|---|---|---|---|---|
-| typ (1.20 V, 25 °C) | +0.018 ns | 0 | +0.048 ns | 0 | 71 mW |
-| fast (1.32 V, −40 °C) | +3.41 ns | 0 | **−0.010 ns** | 2 (SPI flip-flops) | 93 mW |
-| slow (1.08 V, 125 °C) | **−5.75 ns** | 1,533 | +0.072 ns | 0 | 56 mW |
+| typ (1.20 V, 25 °C) | −0.644 ns | 7 | +0.039 ns | 0 | 76 mW |
+| fast (1.32 V, −40 °C) | +2.95 ns | 0 | **+0.006 ns** | 0 | 99 mW |
+| slow (1.08 V, 125 °C) | **−6.82 ns** | 2,499 | +0.023 ns | 0 | 60 mW |
 
-- **Hold at the fast corner** is (almost) met: two flip-flops in the SPI clock domain miss by 10 and 6 ps; the hold margin of 0.05 ns at typ was nearly enough.
-- **Setup at the slow corner** fails by 5.8 ns: in the worst case the design runs at about 63 MHz, not 100 MHz. The same logic paths are about 1.6× slower than at typ.
+- **Hold at the fast corner** is met, but only by 6 ps: the hold margin of 0.05 ns at typ was just enough.
+- **Setup at the slow corner** fails by 6.8 ns: in the worst case the design runs at about 59 MHz, not 100 MHz. The same logic paths are about 1.6× slower than at typ.
 - Repairing at all corners at once (multi-corner analysis) belongs to the final STA after routing.
 
 To see the clock tree in the GUI: before routing it has no wires yet, only logical connections, so the GUI draws it as flylines (straight lines from a driver to its loads) of highlighted nets. Open `6_cts` and run in the console:
@@ -565,7 +565,7 @@ The plan for the wires. The core is divided into a coarse grid of tiles (gcells,
 1. **Routing layers**: signals and clocks on Metal2–Metal5. Metal1 is used inside the cells (the router only uses it to reach the pins), TopMetal1/2 carry the power grid. `set_global_routing_layer_adjustment 0.1`: only 90 % of the tracks count as capacity, the rest is a reserve for detailed routing.
 2. **`global_route`**: every net gets a path through the gcells. Congestion = more wires want to pass a gcell than it has tracks (demand > capacity); the excess is the overflow, which the router removes by detours in iterations.
 3. **Timing with the planned wires**: `estimate_parasitics -global_routing` uses the routed length and the actual layers of every net, instead of one average layer.
-4. **Repair again**: `repair_design` (with the 20 % margins, see repair) and `repair_timing` with the better wire data; incremental routing (`-start_incremental` / `-end_incremental`) only reroutes the nets that change.
+4. **Repair again**: `repair_design` (with the 20 % margins, see repair) and `repair_timing` with the better wire data (margins: setup 0.1 ns, hold 0.15 ns, see stage 9); incremental routing (`-start_incremental` / `-end_incremental`) only reroutes the nets that change.
 5. **Antennas**: during manufacturing, metal connected only to a gate collects charge from the plasma etching and can damage the thin gate oxide. `repair_antennas` fixes violations with jumpers (a short detour to a higher layer, so the long lower piece is not connected to the gate while it is etched) and diodes (`sg13g2_antennanp`, drains the charge); `check_antennas` verifies.
 6. Final timing, `global_connect` for the new cells, route guides (`7_grt.guide`).
 
@@ -573,15 +573,15 @@ Results (typical corner, core only):
 
 | | After CTS (estimated wires) | Global routing, before repair | After repair + antennas |
 |---|---|---|---|
-| Worst setup slack | +0.018 ns | −0.531 ns (18 endpoints) | −0.049 ns (1 endpoint) |
-| Worst hold slack | +0.048 ns | 0.000 ns | +0.054 ns |
-| Standard cells | 43,954 | | 44,026 |
+| Worst setup slack | −0.644 ns | −1.323 ns | −0.434 ns (TNS −1.4 ns) |
+| Worst hold slack | +0.039 ns | −0.124 ns | +0.143 ns |
+| Standard cells | 44,013 | | 44,364 |
 
 - **No congestion**: overflow 0 on all layers. Usage of the routing capacity: Metal2 23 %, Metal3 20 %, Metal4 4 %, Metal5 2 % (the router prefers the low layers: short connections, fewer vias). The density 0.7 from placement left enough room.
-- **Wire length**: 2.90 m in 44,170 nets, about 1.5× the half-perimeter estimate (1.94 m): real wires go around corners, through Steiner points, to every pin.
-- **Timing got worse with real routes** (−0.531 ns before repair): the estimate from placement (one average layer, ideal lengths) was optimistic. `repair_timing` fixed it with 39 resized cells and 13 buffers (plus 20 hold buffers).
-- **Antennas**: 111 violations after routing, fixed with 137 jumpers and 42 diodes in a few iterations; 0 remaining. The jumpers lengthened one critical net slightly: −0.049 ns on one endpoint. This is left for the timing repair after detailed routing, where the wires change again anyway.
-- Remaining DRV: no slew or capacitance violations. The max fanout limit (8, `default_max_fanout` in the liberty file) is exceeded by a CTS buffer (fanout 16; clock nets are not repaired by `repair_design`) and by one macro output buffer (fanout 13; it is `dont_touch`).
+- **Wire length**: 2.91 m in 44,181 nets, about 1.5× the half-perimeter estimate (1.94 m): real wires go around corners, through Steiner points, to every pin.
+- **Timing got worse with the planned routes** (−1.32 ns before repair): the estimate from placement (average values, ideal lengths) was optimistic. `repair_timing` resized 115 cells and inserted 115 buffers; 178 hold buffers bring hold to +0.143 ns (margin 0.15 ns, for the SRAM inputs after extraction, see stage 9). About −0.4 ns remains on a few endpoints (warning `RSZ-0062`): the long paths cannot be fixed by resizing and buffering alone.
+- **Antennas**: 91 violations after routing, fixed with 106 jumpers and 56 diodes in a few iterations; 0 remaining.
+- Remaining DRV: 8 slew violations at SRAM mask pins (see repair, up to 0.55 ns vs. 0.48 ns), no capacitance violations. The max fanout limit (8, `default_max_fanout` in the liberty file) is exceeded by a CTS buffer (fanout 16; clock nets are not repaired by `repair_design`) and by two macro output buffers (fanout 13 and 12; they are `dont_touch`).
 
 ### Stage 8: detailed routing (drt)
 
@@ -598,19 +598,19 @@ Results (typical netlist, 24 threads each, both runs in parallel):
 
 | | Core only (`PADS=0`) | Whole chip (`PADS=1`) |
 |---|---|---|
-| Design rule violations: first iteration → final | 33,307 → **0** | 35,328 → **0** |
-| Antenna violations after routing → final | 63 → **0** (107 + 5 diodes, 2 rounds) | 52 → **0** (91 + 11 diodes, 5 rounds) |
-| Wire length (detailed) | 2.23 m | 2.21 m |
-| Vias | 318,679 | 318,978 |
-| Standard cells (with diodes) | 44,138 | 44,244 |
-| Filler cells | 123,637 (1.32 mm²) | 123,467 (1.32 mm²) |
-| Runtime / peak memory | 35 min / 6.0 GB | 28 min / 5.9 GB |
+| Design rule violations: first iteration → final | 33,697 → **0** | 35,545 → **0** |
+| Antenna violations after routing → final | 52 → **0** (88 + 2 diodes, 2 rounds) | 41 → **0** (70 + 1 diodes, 2 rounds) |
+| Wire length (detailed) | 2.24 m | 2.22 m |
+| Vias | 320,298 | 321,115 |
+| Standard cells (with diodes) | 44,454 | 44,591 |
+| Filler cells | 123,088 (1.31 mm²) | 123,040 (1.31 mm²) |
+| Runtime / peak memory | 23 min / 5.9 GB | 25 min / 5.9 GB |
 
 - **Clean routing** (as far as the router checks): no design rule and no antenna violations left, also at the SRAM macros, whose pins mostly lie off the routing tracks (warning `MPL-0002` in the floorplan). The first iteration leaves about 35,000 violations, the next iterations remove them.
 - **Not the final DRC**: the router skips some via enclosure rules of the tech LEF (warning `LEF58_ENCLOSURE with no CUTCLASS is not supported` for Via1–4, TopVia1–2 and Cont). The final check is the KLayout DRC with the IHP rule deck in the GDS stage.
 - **Wire length 2.2 m**, about 25 % shorter than the global routing estimate (2.9 m): the global router counts gcell-to-gcell distances, the detailed router draws the real, shorter paths inside the gcells.
-- **Antennas need the real wires**: after global routing all antennas were fixed on the planned wires, but the real wires create new ones (52 / 63 nets). Most are fixed in the first round; one net of the whole chip needed one more diode in each of three rounds.
-- **Runtime**: each antenna round reroutes the design (a few minutes per round), so most of the time is the first routing pass (about 8 min) plus the antenna rounds.
+- **Antennas need the real wires**: after global routing all antennas were fixed on the planned wires, but the real wires create new ones (52 / 41 nets). Most are fixed in the first round, the last 2 / 1 nets in a second round.
+- **Runtime**: most of the time is the first routing pass (17–19 min); each antenna round reroutes the changed nets (1–2 min per round).
 
 ### Stage 9: extraction and final timing (final)
 
@@ -623,7 +623,7 @@ Until now every wire was estimated. Now the wires exist: **extraction** (OpenRCX
 
 The stage only reports, it changes nothing in the layout.
 
-**First lesson: the wire estimate was too optimistic.** The first extraction of a layout from the earlier flow gave −2.2 ns setup slack at the typical corner, where the global routing estimate had shown −0.04 ns. Up to then, the flow estimated wire resistance and capacitance from the tech LEF (`set_wire_rc -layer Metal3`); these values were too low, so placement, repair and CTS optimized against wires that were too fast. ORFS has calibrated values for IHP (`setRC.tcl`): on the same layout they estimated −2.6 ns, close to the extraction. The flow now uses them in all stages before routing (`set_wire_models` in `or_setup.tcl`). Result after a new run from placement: −0.24 ns instead of −2.2 ns at the typical corner.
+**First lesson: the wire estimate was too optimistic.** The first extraction of a layout from the earlier flow gave −2.2 ns setup slack at the typical corner, where the global routing estimate had shown −0.04 ns. Up to then, the flow estimated wire resistance and capacitance from the tech LEF (`set_wire_rc -layer Metal3`); these values were too low, so placement, repair and CTS optimized against wires that were too fast. ORFS has calibrated values for IHP (`setRC.tcl`): on the same layout they estimated −2.6 ns, close to the extraction. The flow now uses them in all stages before routing (`set_wire_models` in `or_setup.tcl`). Result after a new run from placement (with the hold margins below): −0.35 ns (whole chip) / −0.14 ns (core only) instead of −2.2 ns at the typical corner. All stage results above are from this run. With the realistic wires the earlier stages look worse than before (e.g. setup after CTS −0.64 ns instead of +0.02 ns), but their numbers now predict the result after routing.
 
 **Second lesson: hold at the SRAM inputs.** With the real wires, a few SRAM inputs (data and address of the FIFO and exec SRAM macros, hold time 0.4–0.5 ns) missed hold by up to 0.06 ns at the fast corner. The last repair before routing (`or_grt.tcl`) now uses larger margins: `-hold_margin 0.15 -setup_margin 0.1` (CTS stage: 0.05 ns).
 
@@ -683,20 +683,21 @@ Results, core only vs. whole chip (typical corner):
 | Die area | 1.8 × 1.8 mm = 3.24 mm² | 2.2 × 2.2 mm = **4.84 mm²** |
 | Core area | 3.02 mm² | 3.02 mm² |
 | Pad ring cells | – | 161 (32 pads, 4 corners, 125 fillers), 1.45 mm² |
-| IR drop VDD / VSS (after placement) | 1.7 mV / 1.7 mV | **16.9 mV / 16.0 mV** (1.4 % / 1.3 %) |
-| Power (after placement) | 62 mW | 66 mW |
-| Setup slack: place / repair / CTS | −42.7 / −3.32 / +0.018 ns | −48.6 / −3.80 / +0.029 ns |
-| Setup slack: grt before / after repair | −0.531 / −0.049 ns (1 endpoint) | −0.497 / −0.020 ns (1 endpoint) |
-| Hold slack after grt | +0.054 ns | +0.064 ns |
-| Wire length (global routing) | 2.90 m | 2.89 m |
-| Antenna violations → fixed | 111 → 0 | 148 → 0 |
-| Standard cells after grt | 44,026 | 44,142 |
+| IR drop VDD / VSS (after placement) | 5.4 mV / 9.0 mV | **24.6 mV / 22.2 mV** (2.1 % / 1.9 %) |
+| Power (after placement) | 70 mW | 77 mW |
+| Setup slack: place / repair / CTS | −144.4 / −6.85 / −0.644 ns | −161.2 / −7.34 / −1.263 ns |
+| Setup slack: grt before / after repair | −1.323 / −0.434 ns | −2.141 / −0.874 ns |
+| Hold slack after grt | +0.143 ns | +0.097 ns |
+| Setup slack / max. frequency after extraction (stage 9) | −0.14 ns / 98.7 MHz | −0.35 ns / 96.7 MHz |
+| Wire length (global routing) | 2.91 m | 2.89 m |
+| Antenna violations → fixed (grt) | 91 → 0 | 122 → 0 |
+| Standard cells after grt | 44,364 | 44,520 |
 | Port environment (SDC) | inputs driven by `sg13g2_buf_4`, outputs 50 fF | inputs 1 ns edges, outputs 10 pF (board) |
-| SPI outputs (25 MHz, 30 mA pads, 10 pF) | – | pad delay 2.8 ns, slack +10.9 ns (slow corner: 4.5 ns, +8.0 ns) |
-| Max slew / cap violations after grt | 0 / 0 | 0 / 0; no output pad violations (typ and slow) |
+| SPI outputs (25 MHz, 30 mA pads, 10 pF, stage 9) | – | pad delay 2.9 ns, slack +10.6 ns (slow corner: 4.7 ns, +7.5 ns) |
+| Max slew / cap violations after grt | 8 / 0 (SRAM mask pins) | 9 / 0 (SRAM mask and data pins); no output pad violations (typ and slow) |
 
 - **A third of the die is pad ring**: for a small design the pads, not the logic, set the chip size ("pad limited"). With 32 pads the ring could not be much shorter anyway.
-- **IR drop about 10× higher**: without pads the whole ring was the supply; now the current enters only at the four VDD and four VSS pads and flows through the straps and the core ring. Still below the usual 5 %. Caution: the IR analysis also reported plausible numbers *before* the straps existed (it places its voltage sources at the supply ports and apparently does not need a metal path from there), so it does not prove that the pads are connected. The straps are verified by the script check and in the layout; the final proof is LVS in the GDS stage.
+- **IR drop several times higher** (VDD 4.6×, VSS 2.5×): without pads the whole ring was the supply; now the current enters only at the four VDD and four VSS pads and flows through the straps and the core ring. Still below the usual 5 %. Caution: the IR analysis also reported plausible numbers *before* the straps existed (it places its voltage sources at the supply ports and apparently does not need a metal path from there), so it does not prove that the pads are connected. The straps are verified by the script check and in the layout; the final proof is LVS in the GDS stage.
 - **Output pad choice (10 pF on the board)**: the rule is "the weakest pad that meets the requirement in every corner". Edge time (slew) at 10 pF, limit 3.5 ns (the library default):
 
   | Pad | typ | slow | |
@@ -708,14 +709,14 @@ Results, core only vs. whole chip (typical corner):
   The stronger pad costs no area (all are 80 × 180 µm) and hardly any power (charging 10 pF needs the same energy). It hardly makes the output earlier either (30 mA vs 16 mA: about 0.2 ns), its benefit is the slew. Ground bounce (supply noise from fast current changes through the bond wire inductance) is small with 7 outputs and 4 IOVSS pads (estimate: about 40 mV). Board recommendation: on traces longer than about 4 cm, a 22–33 Ω series resistor next to the chip damps ringing from the fast edges. For the receiving chip the pad size makes no difference: it sees the same 0 V / 3.3 V levels.
 
   Comparison with Croc (PULP platform, taped out on IHP SG13G2, tag `mlem-tapeout-final` of github.com/pulp-platform/croc): 30 mA for the 26 bidirectional GPIOs (`sg13g2_IOPadInOut30mA`) and the NeoPixel LED output, 16 mA for the 7 fixed outputs (JTAG TDO, UART TX, status, …), no 4 mA. Load: 15 pF on all outputs ("2 × 74HC inputs + 5 pF trace"). Timing is checked at the typical and fast corners only. With that setup 16 mA is acceptable; we also check the slow corner, where only 30 mA meets the slew limit at 10 pF. Why a research chip can skip the slow corner: a setup or slew problem only lowers the maximum clock (the clock comes from outside and can be slowed down), a hold problem breaks the chip at every frequency, so the fast corner (hold) is mandatory and the slow corner is optional. We check it because the slow corner tells the frequency the chip is guaranteed to reach.
-- **Timing is about the same**: the worst paths are inside the core. The clock now comes through `pad_clk_i` (about 0.25 ns more latency), but that delay is the same for all flip-flops, so it does not change the skew. The small difference after CTS/grt comes from the optimizer taking slightly different decisions.
+- **Timing is a bit worse with pads** (after extraction −0.35 vs. −0.14 ns), but the worst paths are the same long paths inside the core. The clock now comes through `pad_clk_i` (about 0.25 ns more latency), but that delay is the same for all flip-flops, so it does not change the skew. The difference comes from the optimizer taking different decisions on these paths (after CTS −1.26 vs. −0.64 ns).
 - **Open**: the bond pads (the opening in the passivation for the bond wire) and the seal ring are added in the GDS stage.
 
 To look at the pad ring in the GUI: `load_checkpoint 2_pdn`, then `gui::zoom_to 0 0 700 700` (lower left corner: corner cell, power pads, fillers, the straps from the core ring to the pad rails). `gui::highlight_net IOVDD` shows one of the four rings.
 
 ### Effect of the FIFO macros
 
-Whole chip (`PADS=1`), typical corner, before (all FIFO memories as flip-flops; an earlier version of the flow, without the 20 % repair margin and the macro output buffers) and after (FIFO data in 6 × `RM_IHPSG13_2P_64x32_c2`, see [DMA FIFO macros](#dma-fifo-macros)). Power with the default switching activity of `report_power`. All other sections show the design with the FIFO macros.
+Whole chip (`PADS=1`), typical corner, before (all FIFO memories as flip-flops; an earlier version of the flow, without the 20 % repair margin and the macro output buffers) and after (FIFO data in 6 × `RM_IHPSG13_2P_64x32_c2`, see [DMA FIFO macros](#dma-fifo-macros)). Power with the default switching activity of `report_power`. Both columns were made before the wire calibration of stage 9 (wire values from the tech LEF), so they compare with each other, not with the stage results above. All other sections show the design with the FIFO macros.
 
 | | Before | After |
 |---|---|---|
@@ -757,7 +758,7 @@ Lessons from the floorplan:
   - Limits: the macros are specified for 1.08–1.32 V only. Below that there are no timing or power models, so STA cannot sign off the low-voltage mode (experiment mode outside the datasheet).
   - Bit errors cannot be predicted with the digital flow (ideal simulation model, the liberty has no error model). They need transistor-level SPICE with Monte Carlo of the 6T cell (netlist in the PDK, `libs.ref/sg13g2_sram/cdl/`) plus the periphery at reduced `VDDARRAY`, giving a failure probability per operation and voltage, p(V). Needs the PDK SPICE models (incl. statistical/mismatch models, to check) and ngspice or Xyce (not installed yet); rare events need importance sampling.
   - Use p(V) in an error model (bit flips in an error-injecting SRAM wrapper in simulation, or at BNN level). Real error maps (which cells fail) only come from silicon.
-  - SRAM share of the chip power today: about 11 % (8 of 72 mW, default switching activity), so the saving on this chip is modest; larger for accelerators with big weight memories.
+  - SRAM share of the chip power today: about 10 % (8 of 77 mW, whole chip after extraction, default switching activity), so the saving on this chip is modest; larger for accelerators with big weight memories.
 - **DMA burst length and FIFO depth** (for heavier workloads; measure first, then change):
   - Burst length: `AXI_MAX_BURST_LEN` is 16 today (default; one line per DMA instance in `modules/npu_wrapper/npu_wrapper.sv` and `modules/data_sampler_wrapper/data_sampler_wrapper.sv`). 64 is supported by the DMAs (1–256, 4 KB boundaries handled), the AXI crossbar and the SRAM node. Gain: less address overhead per transfer (a few to about 10 % throughput on long transfers). Cost: a burst blocks the SRAM node longer, CPU accesses wait up to 64 instead of 16 cycles.
   - FIFO depth: `OUTPUT_FIFO_ADDR_WIDTH` is 5 (32 entries, fixed inside the DMA module). The FIFO macros (`RM_IHPSG13_2P_64x32_c2`) have 64 words, so the upper half is unused today. Depth 64 (`OUTPUT_FIFO_ADDR_WIDTH = 6`) would use the full macros: free for the data part, but the byte enables and last flags (flip-flops) double: +864 flip-flops, about +5 mW. Alternative: put these 9 bits per entry into a third macro per FIFO (`2P_64x22`). A deeper FIFO only helps if the NPU or the AXI side stalls for longer stretches; today the DMA fills at most 18 entries (it stops accepting data at half full).
