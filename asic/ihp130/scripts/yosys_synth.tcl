@@ -163,6 +163,6 @@ yosys tee -o "$report_dir/03_mapped_stat.rpt" stat {*}$stat_libs
 yosys write_verilog -noattr -noexpr -nohex -nodec "$build_dir/synth/${top}_netlist.v"
 
 # -----------------------------------------------------------------------------
-# Next steps (added one by one):
-#   Step 4: static timing analysis with OpenSTA (netlist + SDC)
+# Next: static timing analysis (./run.sh sta, scripts/sta.tcl), then place &
+# route with OpenROAD (./run.sh floorplan ... ).
 # -----------------------------------------------------------------------------

@@ -34,7 +34,7 @@ create_clock -name spi_sclk -period 40.000 [get_ports spi_sclk_i]
 # the same time with a perfect edge. These two lines make that more realistic:
 #   uncertainty: margin for jitter and the future clock skew (setup and hold)
 #   transition:  slope of the clock edge at the flip-flops
-# After CTS (step 5), the real clock tree replaces these estimates.
+# After CTS (stage cts), the real clock tree replaces these estimates.
 set_clock_uncertainty 0.250 [all_clocks]
 set_clock_transition  0.150 [all_clocks]
 

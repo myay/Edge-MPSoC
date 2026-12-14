@@ -134,8 +134,9 @@ foreach name $macro_names {
 # --- 4b: read back the core position -----------------------------------------
 # The database stores coordinates as integers in database units (DBU):
 # here 1000 DBU = 1 um (tech LEF: DATABASE MICRONS 1000). Divide to get um.
-# The core origin was snapped by initialize_floorplan (30 -> 30.24 um),
-# so we read the real values instead of using CORE_MARGIN.
+# The core origin was snapped by initialize_floorplan (e.g. 30 -> 30.24 um),
+# so we read the real values instead of using CORE_MARGIN. The numbers in
+# the comments below are for PADS=0 (with pads the core starts at 230.4 um).
 set dbu      [$block getDbUnitsPerMicron]          ;# 1000
 set core     [$block getCoreArea]                  ;# rectangle of the core
 set core_x   [expr {[$core xMin] / double($dbu)}]  ;# left edge   (30.24 um)

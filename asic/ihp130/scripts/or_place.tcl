@@ -74,7 +74,8 @@ report_timing_stage 4_place "after placement, estimated wires"
 #   Now every cell has a position and (from STA) an estimated power.
 #   analyze_power_grid computes the voltage at every node of the grid:
 #   a big resistor network (stripes, vias, rails) with current sources at
-#   the cells and the supply at the pins (ring and stripes, -pins in pdn).
+#   the cells and the supply where power enters: without pads at the pins
+#   (ring and stripes, -pins in pdn), with pads at the VDD/VSS pad ports.
 # -----------------------------------------------------------------------------
 
 foreach net {VDD VSS} {
