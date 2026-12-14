@@ -19,18 +19,22 @@ Check that the plugin is available:
 yosys -m slang -p "help read_slang"
 ```
 
-- **IHP SG13G2 PDK** ([IHP-Open-PDK](https://github.com/IHP-GmbH/IHP-Open-PDK)), pinned commit, only the digital parts (~300 MB):
+- **IHP SG13G2 PDK** ([IHP-Open-PDK](https://github.com/IHP-GmbH/IHP-Open-PDK)), pinned commit, only the digital parts (~300 MB), including the KLayout setup for the `gds` stage (seal ring, fill, DRC / LVS rule decks, and the PCell library they need):
 
 ```bash
 asic/ihp130/scripts/install_ihp_pdk.sh        # into /opt/pdks (sudo if needed)
 export PDK_ROOT=/opt/pdks
 ```
 
-- **Wire resistance / capacitance data** from [OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) (ORFS), pinned commit, a few files only. The IHP PDK has no parasitic data for OpenROAD; ORFS maintains it for its IHP platform: `setRC.tcl` (R and C per µm for every layer and via, calibrated against the extraction; used for the wire estimates from placement to global routing) and `IHP_rcx_patterns.rules` (extraction rules for OpenRCX, stage `final`). Installed next to the PDK, found through `PDK_ROOT`:
+Installed with an older version of the script? Run it again: it notices the missing files and downloads the PDK again.
+
+- **Wire resistance / capacitance data** from [OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) (ORFS), pinned commit, a few files only. The IHP PDK has no parasitic data for OpenROAD; ORFS maintains it for its IHP platform: `setRC.tcl` (R and C per µm for every layer and via, calibrated against the extraction; used for the wire estimates from placement to global routing) and `IHP_rcx_patterns.rules` (extraction rules for OpenRCX, stage `final`). Also the bond pad (`bondpad_70x70`, LEF and GDS): the IHP pad cells have none. Installed next to the PDK, found through `PDK_ROOT`:
 
 ```bash
 asic/ihp130/scripts/install_orfs_ihp_data.sh  # into $PDK_ROOT/ORFS-ihp-sg13g2
 ```
+
+As for the PDK: run it again after an update, missing files are downloaded.
 
 - **OpenROAD** (place and route), which also brings **OpenSTA** (`sta`, static timing analysis). Prebuilt Ubuntu packages (22.04, 24.04) from [OpenROAD VaultLink](https://vaultlink.precisioninno.com), pinned version, installed with apt (needs sudo; pass `latest` for the newest release):
 
@@ -39,7 +43,12 @@ asic/ihp130/scripts/install_openroad.sh
 openroad -version
 ```
 
-Tools for later steps: KLayout (GDS).
+- **KLayout** (GDS merge, seal ring, fill; later DRC and LVS), pinned to the version the PDK tests its rule decks with (0.30.5). Prebuilt Ubuntu package (22.04, 24.04) from [klayout.de](https://www.klayout.de/build.html), installed with apt (needs sudo), plus a Python environment in `/opt/klayout-venv` with the same KLayout version and the packages of the PDK DRC / LVS scripts:
+
+```bash
+asic/ihp130/scripts/install_klayout.sh
+klayout -b -v
+```
 
 ## Run
 
@@ -57,14 +66,24 @@ cd asic/ihp130
 ./run.sh grt        # OpenROAD global routing + repair + antennas (needs cts)
 ./run.sh drt        # OpenROAD detailed routing + antennas + fillers (needs grt, about 30 min)
 ./run.sh final      # extraction + final timing / power at typ, fast, slow (needs drt, about 3 min)
+./run.sh gds        # layout for the fab: build/gds/<top>.gds (needs drt, about 25 min)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2200` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `230` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `TOP`, `BUILD_DIR`.
 
 ```bash
 PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only, pins at the die edge
 ```
+
+**Stage `gds`** (new, description of the results follows): four steps, each with its own file in `build/gds/`, so every step can be opened in KLayout:
+
+1. `<top>.def`: the routed layout exported from OpenROAD (`scripts/or_gds.tcl`)
+2. `<top>_merged.gds`: merged with the layouts of the library cells (standard cells, SRAMs, pads, bond pads) in KLayout (`scripts/kl_gds.py`)
+3. `<top>_seal.gds`: plus the seal ring around the die edge (PDK script `sealring.py`; whole chip only)
+4. `<top>.gds`: plus metal and active fill (PDK script `filler.py`; most of the 25 min). This is the file for the fab.
+
+The pads now sit 140 µm inside the die (70 µm free for the seal ring, 70 µm bond pads), so the die grew from 2200 to 2480 µm; the core keeps its size. The stage results below are still from the 2200 µm die and will be updated.
 
 Results are written to `asic/ihp130/build/`:
 
