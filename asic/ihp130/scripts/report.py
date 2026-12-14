@@ -202,9 +202,11 @@ md.append("")
 
 md.append("## How to look at the files")
 md.append("")
+md.append("Unpack the archive into asic/ihp130/build/ (see the README), then from asic/ihp130:")
+md.append("")
 md.append("```bash")
-md.append(f"scripts/open_gds.sh report/files/{top}.gds   # layout + DRC markers (KLayout)")
-md.append("openroad -gui                              # then: read_db report/files/8_drt.odb")
+md.append(f"scripts/open_gds.sh build/report/files/{top}.gds   # layout + DRC markers (KLayout)")
+md.append("openroad -gui                                    # then: read_db build/report/files/8_drt.odb")
 md.append("```")
 md.append("")
 

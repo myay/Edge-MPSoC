@@ -115,13 +115,23 @@ Looking at the results needs neither. So the recommended way of working is: run 
 
 1. On the server: `./run.sh` (all stages, ends with `report`), or `./run.sh report` after single stages.
 2. The report stage collects everything in `build/report/` and packs it into one file: `build/report_<top>_<date>_<commit>.tar.gz` (about 50 MB). Copy this file (`scp`, or drag and drop from a mounted drive).
-3. On your computer (with this repository, the PDK and KLayout installed):
+3. On your computer (with this repository, the PDK and KLayout installed), unpack the archive into `asic/ihp130/build/`. That is where the report stage itself writes, and git ignores `build/`, so the files do not show up as changes in your checkout. The archive contains only the folder `report/`; your own `build/synth`, `build/pnr`, `build/gds` stay untouched.
 
 ```bash
-tar -xzf report_chip_top_<date>_<commit>.tar.gz        # unpacks into report/
-cat report/summary.md                                   # or open it in a Markdown viewer
-scripts/open_gds.sh report/files/chip_top.gds           # layout + DRC markers
-openroad -gui                                           # then: read_db report/files/8_drt.odb
+cd asic/ihp130
+mkdir -p build
+tar -xzf /path/to/report_chip_top_<date>_<commit>.tar.gz -C build   # -> build/report/
+cat build/report/summary.md                                         # or a Markdown viewer
+scripts/open_gds.sh build/report/files/chip_top.gds                 # layout + DRC markers
+openroad -gui                                                       # then: read_db build/report/files/8_drt.odb
+```
+
+A later `./run.sh report` on your own computer overwrites `build/report/`. To keep the server results next to your own, unpack them into a separate folder:
+
+```bash
+mkdir -p build/server
+tar -xzf /path/to/report_chip_top_<date>_<commit>.tar.gz -C build/server   # -> build/server/report/
+scripts/open_gds.sh build/server/report/files/chip_top.gds
 ```
 
 Content of the report:
