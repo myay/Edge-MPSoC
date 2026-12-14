@@ -166,6 +166,9 @@ asic/
 │   ├── dma/
 │   │   ├── axi_dma_rd.sv      ASIC copy of modules/dma/axi_dma_rd.sv (FIFO data in SRAM macros)
 │   │   └── axi_dma_wr.sv      ASIC copy of modules/dma/axi_dma_wr.sv (FIFO data in SRAM macros)
+│   ├── sim/
+│   │   ├── tb_dma_equiv.sv    equivalence test: original DMAs vs. ASIC copies
+│   │   └── run_dma_equiv.sh   builds and runs it (Verilator)
 │   └── sram/
 │       ├── sram_behavioral_ihp.sv  main SRAM wrapper around the IHP macro
 │       └── dma_fifo_mem_ihp.sv     DMA FIFO data memory: IHP two-port macros
@@ -218,7 +221,17 @@ The FIFO never reads the entry it writes in the same cycle (read needs "not empt
 Verification (Verilator, IHP macro model `RM_IHPSG13_2P_64x32_c2.v` with `-DFUNCTIONAL`):
 
 - **SoC testbench** (`modules/soc_top/soc_tb.sv`) with the ASIC DMA copies: every data beat at the outputs of all three DMAs (20 beats) identical to the original, same values and same cycles; NPU DMA check passes.
-- **Lockstep test**, original DMA and ASIC copy side by side with the same random inputs (descriptors, data, random back-pressure), all outputs compared in every cycle: 200,000 cycles per DMA, 0 mismatches (145k / 172k valid output cycles; the FIFO fills up to 18 entries, as the DMA stops accepting data at half full). A deliberately broken read enable is detected (1,846 mismatches), so the test does see errors.
+- **Equivalence test** (`sim/tb_dma_equiv.sv`, in the repo): both original DMAs and both ASIC copies in one testbench, each pair with the same random inputs (descriptors, data, random back-pressure); all outputs are compared in every cycle (data only while valid). 0 mismatches with 20,000 and 200,000 cycles; the FIFOs fill up to 18 entries (the DMA stops accepting data at half full). A deliberately broken read enable is detected (77 mismatching cycles in 5,000), so the test does see errors.
+
+Run the equivalence test (about 5 s with the default 20,000 cycles; needs `verilator` and `PDK_ROOT`):
+
+```bash
+cd asic/ihp130
+./sim/run_dma_equiv.sh            # 20,000 cycles
+./sim/run_dma_equiv.sh 200000     # any number of cycles
+```
+
+It prints the number of data beats, the maximum FIFO fill and `PASS` or `FAIL` (exit code 1 on FAIL); logs in `build/sim/`. The ASIC copies have the same module names as the originals, so the script loads renamed copies (`axi_dma_wr_asic`, ...) from `build/sim/`. Run it after every change of the DMA files.
 
 ### Main SRAMs
 

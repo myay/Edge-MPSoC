@@ -28,7 +28,8 @@
 // asic/ihp130/sources_asic.f. Only change: the output FIFO data memory
 // (out_fifo_wdata, 32 x 64 bit) is the SRAM macro wrapper dma_fifo_mem_ihp
 // instead of a flip-flop array. All changed lines are marked "ASIC:".
-// If the original file changes, apply the change here as well.
+// If the original file changes, apply the change here as well and run
+// asic/ihp130/sim/run_dma_equiv.sh.
 
 `resetall
 `timescale 1ns / 1ps
