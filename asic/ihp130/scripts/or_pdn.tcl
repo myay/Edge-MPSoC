@@ -78,7 +78,7 @@ set grid_pins [expr {$pads ? "" : "-pins {TopMetal1 TopMetal2}"}]
 define_pdn_grid -name core -voltage_domains CORE {*}$grid_pins
 
 # Ring around the core, in the free margin between die and core (30 um,
-# with pads 230 um):
+# with pads 370 um):
 # two rings (VDD and VSS), each 5 um wide, 2 um apart, 4.5 um from the core
 # With pads, the ring is connected to the vdd/vss rails of the pad ring by
 # straps (step 4b). Without pads the ring itself is the supply (-pins).

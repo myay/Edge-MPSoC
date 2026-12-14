@@ -20,12 +20,14 @@ source [file join [file dirname [info script]] or_setup.tcl]
 # Chip size in um (square die). The core is the inner area for cells;
 # the margin around it stays free for the power ring and the pins / pads.
 #   without pads: die 1800 um, margin 30 um (power ring, pins)
-#   with pads:    the pad ring needs 180 um on every side, plus 50 um
-#                 between pads and core (power ring, wires from the pads):
-#                 margin 230 um, die 2200 um. The core keeps the same size.
+#   with pads:    from the die edge inwards: 70 um free for the seal ring
+#                 (added in stage gds), 70 um bond pads, 180 um pad ring,
+#                 50 um between pads and core (power ring, wires from the
+#                 pads): margin 370 um, die 2480 um. The core keeps the size
+#                 of the core-only flow (1740 um).
 if {$pads} {
-   set die_size    [env_or DIE_SIZE    2200]
-   set core_margin [env_or CORE_MARGIN 230]
+   set die_size    [env_or DIE_SIZE    2480]
+   set core_margin [env_or CORE_MARGIN 370]
 } else {
    set die_size    [env_or DIE_SIZE    1800]
    set core_margin [env_or CORE_MARGIN 30]
@@ -136,7 +138,7 @@ foreach name $macro_names {
 # here 1000 DBU = 1 um (tech LEF: DATABASE MICRONS 1000). Divide to get um.
 # The core origin was snapped by initialize_floorplan (e.g. 30 -> 30.24 um),
 # so we read the real values instead of using CORE_MARGIN. The numbers in
-# the comments below are for PADS=0 (with pads the core starts at 230.4 um).
+# the comments below are for PADS=0 (with pads the core starts at 370.4 um).
 set dbu      [$block getDbUnitsPerMicron]          ;# 1000
 set core     [$block getCoreArea]                  ;# rectangle of the core
 set core_x   [expr {[$core xMin] / double($dbu)}]  ;# left edge   (30.24 um)

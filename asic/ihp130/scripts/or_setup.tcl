@@ -65,10 +65,25 @@ if {$pads} { lappend cell_lefs "$libs_ref/sg13g2_io/lef/sg13g2_io.lef" }
 set orfs_ihp  [env_or ORFS_IHP_DIR "$pdk_root/ORFS-ihp-sg13g2/flow/platforms/ihp-sg13g2"]
 set set_rc    "$orfs_ihp/setRC.tcl"
 set rcx_rules "$orfs_ihp/IHP_rcx_patterns.rules"
-foreach f [list $set_rc $rcx_rules] {
+#   bondpad_70x70.lef       bond pad in front of every I/O pad (the IHP pad
+#                           cells have none), with pads only
+set bondpad_lef "$orfs_ihp/lef/bondpad_70x70.lef"
+foreach f [list $set_rc $rcx_rules $bondpad_lef] {
    if {![file exists $f]} {
       error "File not found: $f (run scripts/install_orfs_ihp_data.sh or set PDK_ROOT)"
    }
+}
+if {$pads} { lappend cell_lefs $bondpad_lef }
+
+# GDS: the full layout of every cell / macro (all layers down to the
+# transistors), one file per library; only needed for the GDS stage
+set cell_gds [list \
+   "$libs_ref/sg13g2_stdcell/gds/sg13g2_stdcell.gds" \
+   "$libs_ref/sg13g2_sram/gds/RM_IHPSG13_1P_1024x64_c2_bm_bist.gds" \
+   "$libs_ref/sg13g2_sram/gds/RM_IHPSG13_2P_64x32_c2.gds" \
+]
+if {$pads} {
+   lappend cell_gds "$libs_ref/sg13g2_io/gds/sg13g2_io.gds" "$orfs_ihp/gds/bondpad_70x70.gds"
 }
 #   typ:  1.20 V,  25 C
 #   slow: 1.08 V, 125 C  worst case for setup

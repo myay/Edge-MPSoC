@@ -21,7 +21,12 @@
 #                           layer and via, calibrated against the extraction;
 #                           used to estimate the wires before routing (stages
 #                           place ... grt)
-# Only these files are downloaded (sparse checkout, no history).
+#   lef/bondpad_70x70.lef   bond pad (70 x 70 um of stacked metal, where the
+#   gds/bondpad_70x70.gds   bond wire lands): the IHP pad cells have none,
+#                           one is placed in front of every pad (stage floorplan,
+#                           layout in stage gds)
+# Only these files are downloaded (sparse checkout, no history). An existing
+# install with missing files (older version of this script) is replaced.
 # =============================================================================
 
 set -euo pipefail
@@ -38,6 +43,8 @@ SPARSE_PATHS=(
    "${PLATFORM}/Readme.md"
    "${PLATFORM}/IHP_rcx_patterns.rules"
    "${PLATFORM}/setRC.tcl"
+   "${PLATFORM}/lef/bondpad_70x70.lef"
+   "${PLATFORM}/gds/bondpad_70x70.gds"
 )
 
 command -v git >/dev/null || { echo "Missing tool: git (sudo apt install git)"; exit 1; }
@@ -61,9 +68,19 @@ echo "   To:       ${DEST}"
 echo "   Link:     ${LINK}"
 echo "========================================================"
 
-if [ -e "$DEST" ]; then
+# Complete install: every file of the list is there
+complete=1
+for f in "${SPARSE_PATHS[@]}"; do
+   [ -e "${DEST}/${f}" ] || complete=0
+done
+
+if [ -e "$DEST" ] && [ "$complete" = 1 ]; then
    echo "Already installed: ${DEST} (delete it to reinstall)"
 else
+   if [ -e "$DEST" ]; then
+      echo "Incomplete install (files missing): replacing ${DEST}"
+      $SUDO rm -rf "$DEST"
+   fi
    TMP="$(mktemp -d)"
    trap 'rm -rf "$TMP"' EXIT
 
@@ -87,7 +104,7 @@ $SUDO ln -sfn "$DEST" "$LINK"
 # -----------------------------------------------------------------------------
 
 echo
-for f in "${PLATFORM}/IHP_rcx_patterns.rules" "${PLATFORM}/setRC.tcl" "${PLATFORM}/Readme.md" LICENSE_BUILD_RUN_SCRIPTS; do
+for f in "${SPARSE_PATHS[@]}"; do
    if [ -f "${LINK}/${f}" ]; then
       echo "OK:        ${LINK}/${f}"
    else

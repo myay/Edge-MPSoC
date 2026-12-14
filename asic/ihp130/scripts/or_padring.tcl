@@ -3,15 +3,22 @@
 #
 # A real chip is connected to its package by bond wires. Every signal and
 # supply goes through an I/O pad cell at the die edge (IHP sg13g2_io):
-#   - a bond pad area for the wire, ESD protection, a driver (output) or a
-#     receiver with level shifting (input): the pads run at 3.3 V (IOVDD),
-#     the core at 1.2 V (VDD)
+#   - ESD protection, a driver (output) or a receiver with level shifting
+#     (input): the pads run at 3.3 V (IOVDD), the core at 1.2 V (VDD)
+#   - the bond wire lands on a separate bond pad (70 x 70 um of stacked
+#     metal) in front of the pad cell: the IHP pad cells have only a
+#     70 x 3 um "pad" pin at their outer edge
 #   - every pad is 80 um wide and 180 um deep; the ring around the core is
 #     closed by corner cells (180 x 180 um) and pad fillers
 #   - the pad cells touch each other (abutment): their supply rails
 #     (vdd, vss, iovdd, iovss) form four continuous rings around the chip
-# Signal pads are instances in chip/chip_top.v; power pads, corners and
-# fillers are added here (they have no signal connection).
+# Signal pads are instances in chip/chip_top.v; power pads, corners,
+# fillers and bond pads are added here (they have no signal connection).
+#
+# From the die edge inwards (on every side):
+#     0 -  70 um  free: the seal ring is added there in stage gds
+#    70 - 140 um  bond pads
+#   140 - 320 um  pad ring
 # =============================================================================
 
 set io_lef_dir "$libs_ref/sg13g2_io/lef"
@@ -21,15 +28,22 @@ set io_lef_dir "$libs_ref/sg13g2_io/lef"
 #   make_io_sites creates one row per edge (IO_NORTH, IO_EAST, IO_SOUTH,
 #   IO_WEST) of 1 um wide pad sites, plus four corner rows. Pads are placed
 #   into these rows like standard cells into core rows.
+#   -offset: distance of the rows from the die edge (seal ring + bond pads)
 # -----------------------------------------------------------------------------
 
+set sealring_space 70.0   ;# um, free for the seal ring
+set bondpad_size   70.0   ;# um, bond pad bondpad_70x70
+set pad_offset [expr {$sealring_space + $bondpad_size}]
+
 make_io_sites -horizontal_site sg13g2_ioSite -vertical_site sg13g2_ioSite \
-   -corner_site sg13g2_cornerSite -offset 0
+   -corner_site sg13g2_cornerSite -offset $pad_offset
 
 # -----------------------------------------------------------------------------
 # Step 2: the pads
 #   Position = lower (south/north) or left (east/west) corner of the pad
-#   along its edge, in um from the die origin. Chosen by hand:
+#   along its edge, in um from the outer corner of the pad ring (die origin
+#   + pad_offset): so the pads keep their place next to the core when the
+#   frame around the ring changes. Chosen by hand:
 #   - signal pads grouped by function: SPI at the top through the gap
 #     between the SRAMs, SPI inputs and mode outputs on the left, clock and
 #     reset on the right, trap at the bottom. Placement then pulls the logic
@@ -82,6 +96,7 @@ set pad_list {
 
 foreach p $pad_list {
    lassign $p row loc name master
+   set loc [expr {$loc + $pad_offset}]
    if {$master ne ""} {
       place_pad -row $row -location $loc -master $master $name
    } else {
@@ -104,14 +119,17 @@ foreach row {IO_NORTH IO_EAST IO_SOUTH IO_WEST} {
 }
 
 # -----------------------------------------------------------------------------
-# Step 4: connections
+# Step 4: connections and bond pads
 #   connect_by_abutment: the touching rails of neighbouring pads form the
 #   four supply rings (vdd, vss, iovdd, iovss). It creates one net per ring
 #   with a generated name (IO_CORNER_..._INST.vdd_RING); they are renamed to the
 #   supply nets: VDD/VSS (core, 1.2 V) and IOVDD/IOVSS (pad drivers, 3.3 V).
-#   place_io_terminals: the top-level ports (bterms) of chip_top are put on
-#   the "pad" pin of their pad cell, i.e. where the bond wire will land; the
-#   supply ports VDD, VSS, IOVDD, IOVSS on the bond area of the power pads.
+#   place_bondpad: one bond pad in front of every pad (all instances pad_*),
+#   touching its "pad" pin: -offset is in the coordinates of the pad (x 5 um
+#   like the pin, y -70 um = outside the pad). It also creates the top-level
+#   ports (bterms) of chip_top on the bond pads, where the bond wires land:
+#   the signal ports and the supply ports VDD, VSS, IOVDD, IOVSS (one pin on
+#   every power pad).
 #   remove_io_rows: the pad rows are no longer needed.
 # -----------------------------------------------------------------------------
 
@@ -124,36 +142,15 @@ foreach net [[ord::get_db_block] getNets] {
       $net setSigType [expr {[string match *dd $pin] ? "POWER" : "GROUND"}]
    }
 }
-place_io_terminals */pad
 
-# Supply ports: place_io_terminals only handles signals, so the chip-level
-# ports VDD, VSS, IOVDD and IOVSS are created here, with one pin on the bond
-# area of every power pad (TopMetal2, 70 x 3 um at the die edge, like the
-# "pad" pin of the signal pads). This is where the supply enters the chip.
+place_bondpad -bond bondpad_70x70 -offset [list 5.0 -$bondpad_size] pad_*
+
+# The supply ports get the signal type of their net (POWER / GROUND)
 set block [ord::get_db_block]
-set dbu   [$block getDbUnitsPerMicron]
-set tm2   [[[ord::get_db] getTech] findLayer TopMetal2]
-foreach {pattern name} {pad_vdd_* VDD pad_vss_* VSS pad_iovdd_* IOVDD pad_iovss_* IOVSS} {
-   set net   [$block findNet $name]
-   set bterm [odb::dbBTerm_create $net $name]
-   $bterm setSigType [$net getSigType]
-   $bterm setIoType INOUT
-   foreach inst [$block getInsts] {
-      if {![string match $pattern [$inst getName]]} continue
-      set bb [$inst getBBox]
-      set xl [$bb xMin]; set yl [$bb yMin]; set xh [$bb xMax]; set yh [$bb yMax]
-      set d3 [expr {3 * $dbu}]; set d5 [expr {5 * $dbu}]; set d75 [expr {75 * $dbu}]
-      # The orientation tells the edge: R0 south, MX north, R90 east, MXR90 west
-      switch [$inst getOrient] {
-         R0    { set r [list [expr {$xl+$d5}] $yl [expr {$xl+$d75}] [expr {$yl+$d3}]] }
-         MX    { set r [list [expr {$xl+$d5}] [expr {$yh-$d3}] [expr {$xl+$d75}] $yh] }
-         R90   { set r [list [expr {$xh-$d3}] [expr {$yl+$d5}] $xh [expr {$yl+$d75}]] }
-         MXR90 { set r [list $xl [expr {$yl+$d5}] [expr {$xl+$d3}] [expr {$yl+$d75}]] }
-      }
-      set bpin [odb::dbBPin_create $bterm]
-      odb::dbBox_create $bpin $tm2 {*}$r
-      $bpin setPlacementStatus FIRM
-   }
+foreach name {VDD VSS IOVDD IOVSS} {
+   set bterm [$block findBTerm $name]
+   if {$bterm eq "NULL"} { error "No supply port $name" }
+   $bterm setSigType [[$block findNet $name] getSigType]
    puts "Supply port $name: [llength [$bterm getBPins]] pins"
 }
 remove_io_rows

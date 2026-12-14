@@ -12,11 +12,13 @@
 # pad, including the area above its vdd/vss pins, so the tool may not place
 # the via there.
 #
-# All positions are measured as "depth": distance from the die edge, towards
-# the core. The IHP pads have their core-side rails on TopMetal1 (from the
-# LEF: vdd at depth 140-158 um, vss at 160-178 um); the core ring has VDD
-# outside (~214-219 um) and VSS inside (~221-226 um). Both are read from the
-# database, not hard-coded.
+# All positions are measured as "depth": distance from the outer edge of the
+# pad (the side of the bond pad), towards the core. The IHP pads have their
+# core-side rails on TopMetal1 (from the LEF: vdd at depth 140-158 um, vss at
+# 160-178 um); the core ring has VDD outside (~214-219 um) and VSS inside
+# (~221-226 um). Both are read from the database, not hard-coded. (The pads
+# sit 140 um inside the die, see or_padring.tcl: seen from the die edge,
+# every depth is 140 um larger.)
 # =============================================================================
 
 set ps_block [ord::get_db_block]
@@ -70,11 +72,15 @@ proc ps_pin_depth {master pin} {
    return $best
 }
 
-# Core ring of a net on one side: {layer d0 d1} (depth in um)
-proc ps_ring {net side} {
-   set dx0 [$::ps_die xMin]; set dy0 [$::ps_die yMin]
-   set dx1 [$::ps_die xMax]; set dy1 [$::ps_die yMax]
-   set cx [expr {($dx0+$dx1)/2}]; set cy [expr {($dy0+$dy1)/2}]
+# Core ring of a net on the side of a pad: {layer d0 d1} (depth in um from
+# the outer edge of the pad)
+proc ps_ring {net inst} {
+   set side [ps_side $inst]
+   set bb  [$inst getBBox]
+   set dx0 [$bb xMin]; set dy0 [$bb yMin]
+   set dx1 [$bb xMax]; set dy1 [$bb yMax]
+   set cx [expr {([$::ps_die xMin]+[$::ps_die xMax])/2}]
+   set cy [expr {([$::ps_die yMin]+[$::ps_die yMax])/2}]
    foreach sw [$net getSWires] {
       foreach b [$sw getWires] {
          if {[$b isVia] || [$b getWireShapeType] ne "RING"} continue
@@ -145,8 +151,8 @@ foreach inst [$ps_block getInsts] {
    set other_net [$ps_block findNet $other_name]
    lassign [ps_pin_depth $master $pin]       pin_d0 pin_d1
    lassign [ps_pin_depth $master $other_pin] oth_d0 oth_d1
-   lassign [ps_ring $net $side]              ring_layer ring_d0 ring_d1
-   lassign [ps_ring $other_net $side]        oring_layer oring_d0 oring_d1
+   lassign [ps_ring $net $inst]              ring_layer ring_d0 ring_d1
+   lassign [ps_ring $other_net $inst]        oring_layer oring_d0 oring_d1
 
    set allowed {}
    foreach layer [list $ps_tm1 $ps_tm2] {
