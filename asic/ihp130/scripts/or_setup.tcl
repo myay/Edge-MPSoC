@@ -55,6 +55,21 @@ set cell_lefs [list \
    "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_2P_64x32_c2.lef" \
 ]
 if {$pads} { lappend cell_lefs "$libs_ref/sg13g2_io/lef/sg13g2_io.lef" }
+
+# Wire resistance / capacitance (not in the IHP PDK; from OpenROAD-flow-scripts,
+# installed by scripts/install_orfs_ihp_data.sh into $PDK_ROOT):
+#   setRC.tcl               R and C per um for every metal layer and via,
+#                           calibrated against the extraction: used for the
+#                           wire estimates before routing (place ... grt)
+#   IHP_rcx_patterns.rules  extraction rules for OpenRCX (stage final)
+set orfs_ihp  [env_or ORFS_IHP_DIR "$pdk_root/ORFS-ihp-sg13g2/flow/platforms/ihp-sg13g2"]
+set set_rc    "$orfs_ihp/setRC.tcl"
+set rcx_rules "$orfs_ihp/IHP_rcx_patterns.rules"
+foreach f [list $set_rc $rcx_rules] {
+   if {![file exists $f]} {
+      error "File not found: $f (run scripts/install_orfs_ihp_data.sh or set PDK_ROOT)"
+   }
+}
 #   typ:  1.20 V,  25 C
 #   slow: 1.08 V, 125 C  worst case for setup
 #   fast: 1.32 V, -40 C  (SRAM: -55 C)  worst case for hold
@@ -129,13 +144,21 @@ proc save_checkpoint {name} {
 # Reports after every stage: build/pnr/reports/<stage>/
 # -----------------------------------------------------------------------------
 
+# Wire resistance / capacitance for the estimates before routing: the
+# calibrated values of setRC.tcl (per layer and via for global routing,
+# set_layer_rc; an average for signals and clocks for placement,
+# set_wire_rc). The tech LEF values (set_wire_rc -layer ...) were too
+# optimistic: after routing, the extraction gave -2.2 ns where the LEF-based
+# estimate gave -0.04 ns, the setRC.tcl values -2.6 ns.
+proc set_wire_models {} {
+   source $::set_rc
+}
+
 # Wire estimates for timing before routing (stages place, repair, cts):
 # every wire's length comes from the cell positions, its resistance and
-# capacitance per um from a typical routing layer in the tech LEF.
-# Signals: Metal3, clock: Metal5 (clock nets are routed on higher layers).
+# capacitance per um from set_wire_models.
 proc estimate_wires {} {
-   set_wire_rc -signal -layer Metal3
-   set_wire_rc -clock  -layer Metal5
+   set_wire_models
    estimate_parasitics -placement
 }
 

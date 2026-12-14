@@ -44,10 +44,10 @@ file mkdir $dir
 set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
 set_global_routing_layer_adjustment Metal2-Metal5 0.1
 
-# repair_design still needs an average wire resistance / capacitance for the
-# wires of buffers it inserts (before they are routed): same as before
-set_wire_rc -signal -layer Metal3
-set_wire_rc -clock  -layer Metal5
+# Resistance / capacitance per layer for the routed wires (set_layer_rc) and
+# an average for the wires of new buffers that are not routed yet
+# (set_wire_rc): the calibrated values, see set_wire_models in or_setup.tcl
+set_wire_models
 
 # -----------------------------------------------------------------------------
 # Step 2: global routing
@@ -62,8 +62,8 @@ global_route -congestion_report_file "$dir/congestion.rpt" -verbose
 # -----------------------------------------------------------------------------
 # Step 3: timing with the planned wires
 #   estimate_parasitics -global_routing: resistance and capacitance from the
-#   routed length and the actual layers of every net (tech LEF values per
-#   layer), instead of one average layer (set_wire_rc) as before.
+#   routed length and the actual layers of every net (calibrated values per
+#   layer, set_layer_rc), instead of one average (set_wire_rc) as before.
 # -----------------------------------------------------------------------------
 
 estimate_parasitics -global_routing
@@ -78,7 +78,11 @@ report_timing_stage 7_grt_before "after global routing, before repair"
 
 global_route -start_incremental
 repair_design -slew_margin 20 -cap_margin 20   ;# margins: see or_repair.tcl
-repair_timing -setup -hold -hold_margin 0.05
+# Margins (larger than in the CTS stage): this is the last repair before the
+# real wires. The extraction in stage final and the fast corner differ from
+# the estimate by a few 10 ps; with 0.05 ns hold margin, a few SRAM inputs
+# (hold time 0.4-0.5 ns) missed hold by up to 0.06 ns after extraction.
+repair_timing -setup -hold -setup_margin 0.1 -hold_margin 0.15
 detailed_placement
 global_route -end_incremental -congestion_report_file "$dir/congestion_incremental.rpt"
 

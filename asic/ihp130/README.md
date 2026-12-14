@@ -26,6 +26,12 @@ asic/ihp130/scripts/install_ihp_pdk.sh        # into /opt/pdks (sudo if needed)
 export PDK_ROOT=/opt/pdks
 ```
 
+- **Wire resistance / capacitance data** from [OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) (ORFS), pinned commit, a few files only. The IHP PDK has no parasitic data for OpenROAD; ORFS maintains it for its IHP platform: `setRC.tcl` (R and C per µm for every layer and via, calibrated against the extraction; used for the wire estimates from placement to global routing) and `IHP_rcx_patterns.rules` (extraction rules for OpenRCX, stage `final`). Installed next to the PDK, found through `PDK_ROOT`:
+
+```bash
+asic/ihp130/scripts/install_orfs_ihp_data.sh  # into $PDK_ROOT/ORFS-ihp-sg13g2
+```
+
 - **OpenROAD** (place and route), which also brings **OpenSTA** (`sta`, static timing analysis). Prebuilt Ubuntu packages (22.04, 24.04) from [OpenROAD VaultLink](https://vaultlink.precisioninno.com), pinned version, installed with apt (needs sudo; pass `latest` for the newest release):
 
 ```bash
@@ -50,13 +56,14 @@ cd asic/ihp130
 ./run.sh cts        # OpenROAD clock tree synthesis + repair_timing (needs repair)
 ./run.sh grt        # OpenROAD global routing + repair + antennas (needs cts)
 ./run.sh drt        # OpenROAD detailed routing + antennas + fillers (needs grt, about 30 min)
+./run.sh final      # extraction + final timing / power at typ, fast, slow (needs drt, about 3 min)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
 Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2200` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `230` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
 
 ```bash
-PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt   # core only, pins at the die edge
+PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only, pins at the die edge
 ```
 
 Results are written to `asic/ihp130/build/`:
@@ -116,6 +123,13 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/reports/8_drt/drc.rpt` | remaining design rule violations (empty: none) |
 | `build/pnr/reports/8_drt/antenna.rpt` | remaining antenna violations (empty: none) |
 | `build/pnr/reports/8_drt/area.rpt`, `layout.png` | area (with filler cells), picture of the routed die |
+| `build/pnr/final_<corner>.log` | complete OpenROAD log of the final stage, per corner (`typ`, `fast`, `slow`) |
+| `build/pnr/9_final.spef` | extracted parasitics (R and C of every wire, coupling capacitances) |
+| `build/pnr/9_final.v` | netlist of the finished layout (input for LVS and gate-level simulation) |
+| `build/pnr/reports/9_final/<corner>/summary.rpt` | worst setup/hold slack, TNS, violating endpoints, slew/cap violations, max. frequency per clock |
+| `build/pnr/reports/9_final/<corner>/setup_paths.rpt`, `hold_paths.rpt` | worst setup / hold paths per clock, with the extracted parasitics |
+| `build/pnr/reports/9_final/<corner>/drv_violations.rpt`, `power.rpt` | max slew / capacitance / fanout violations, power per group |
+| `build/pnr/reports/9_final/typ/ir_VDD.csv`, `ir_VSS.csv` | IR drop with the final power |
 | `build/pnr/corners_<corner>.log` | complete OpenROAD log of the corner check, per corner |
 | `build/pnr/reports/corners/6_cts_<corner>.rpt` | worst slack, TNS, violating endpoints and power per group at this corner |
 | `build/pnr/reports/corners/6_cts_<corner>_setup_path.rpt`, `_hold_path.rpt` | worst setup / hold path per clock at this corner |
@@ -136,6 +150,7 @@ Results are written to `asic/ihp130/build/`:
 | 5f. Clock tree synthesis + timing repair | OpenROAD | done |
 | 5g. Global routing + repair + antennas | OpenROAD | done |
 | 5h. Detailed routing + antennas + fillers | OpenROAD | done |
+| 5i. Extraction + final timing / power (typ, fast, slow) | OpenROAD (OpenRCX, OpenSTA) | done |
 | 6. GDS export (+ bond pads, seal ring) | KLayout | planned |
 
 ## Folder structure
@@ -596,6 +611,35 @@ Results (typical netlist, 24 threads each, both runs in parallel):
 - **Wire length 2.2 m**, about 25 % shorter than the global routing estimate (2.9 m): the global router counts gcell-to-gcell distances, the detailed router draws the real, shorter paths inside the gcells.
 - **Antennas need the real wires**: after global routing all antennas were fixed on the planned wires, but the real wires create new ones (52 / 63 nets). Most are fixed in the first round; one net of the whole chip needed one more diode in each of three rounds.
 - **Runtime**: each antenna round reroutes the design (a few minutes per round), so most of the time is the first routing pass (about 8 min) plus the antenna rounds.
+
+### Stage 9: extraction and final timing (final)
+
+Until now every wire was estimated. Now the wires exist: **extraction** (OpenRCX) computes the resistance and capacitance of every wire piece from its real geometry (width, length, layer, distance to the neighbours: coupling capacitance), with the extraction rules of the technology (`IHP_rcx_patterns.rules`, from ORFS, see [Required tools](#required-tools)). The result is a SPEF file, the standard input for sign-off timing. `scripts/or_final.tcl` (ORFS `6_report`), one run per corner (`./run.sh final`: typ, fast, slow):
+
+1. Load `8_drt`, real clocks; `extract_parasitics` (8 s for 44,000 nets), `write_spef` / `read_spef`.
+2. Timing with the extracted parasitics: `summary.rpt` (setup/hold, violating endpoints, slew/cap violations, max. frequency), worst setup and hold paths, design rule violations.
+3. Power with the extracted wire capacitances (default switching activity).
+4. Typical corner only: IR drop with this power, final netlist `9_final.v`.
+
+The stage only reports, it changes nothing in the layout.
+
+**First lesson: the wire estimate was too optimistic.** The first extraction of a layout from the earlier flow gave −2.2 ns setup slack at the typical corner, where the global routing estimate had shown −0.04 ns. Up to then, the flow estimated wire resistance and capacitance from the tech LEF (`set_wire_rc -layer Metal3`); these values were too low, so placement, repair and CTS optimized against wires that were too fast. ORFS has calibrated values for IHP (`setRC.tcl`): on the same layout they estimated −2.6 ns, close to the extraction. The flow now uses them in all stages before routing (`set_wire_models` in `or_setup.tcl`). Result after a new run from placement: −0.24 ns instead of −2.2 ns at the typical corner.
+
+**Second lesson: hold at the SRAM inputs.** With the real wires, a few SRAM inputs (data and address of the FIFO and exec SRAM macros, hold time 0.4–0.5 ns) missed hold by up to 0.06 ns at the fast corner. The last repair before routing (`or_grt.tcl`) now uses larger margins: `-hold_margin 0.15 -setup_margin 0.1` (CTS stage: 0.05 ns).
+
+Results (whole chip, `PADS=1`, extracted parasitics):
+
+| Corner | Setup WNS | Violating endpoints | Hold WNS | Max. frequency `sys_clk` | Slew / cap violations | Power |
+|---|---|---|---|---|---|---|
+| typ (1.20 V, 25 °C) | **−0.35 ns** | 5 | +0.041 ns | **96.7 MHz** | 1 / 0 | 77 mW |
+| fast (1.32 V, −40 °C) | +3.14 ns | 0 | +0.013 ns | 146 MHz | 0 / 0 | 101 mW |
+| slow (1.08 V, 125 °C) | **−6.39 ns** | 1,651 | +0.002 ns | **61 MHz** | 24 / 0 | 61 mW |
+
+Core only (`PADS=0`): typ −0.14 ns (98.7 MHz), slow −6.07 ns (62 MHz); one hold endpoint at the fast corner misses by 2 ps. IR drop (typ, whole chip): 20.0 mV VDD / 17.9 mV VSS (1.7 % / 1.5 %). SPI outputs (25 MHz, typ): +10.6 ns slack.
+
+- **Hold is met at all corners** (whole chip): the chip works at any clock frequency up to its setup limit.
+- **100 MHz is not reached** with the real wires: about 97 MHz at the typical corner, **61 MHz guaranteed** at the slow corner. The remaining paths are long logic paths (about 80 cells, e.g. into the SRAMs and through the crossbar); the last repair could not shorten them further. 100 MHz needs RTL changes (pipeline stages), or the chip is specified for a lower clock.
+- **Slew violations at the slow corner** (24): 15 SRAM inputs (limit 0.60 ns at the slow corner, up to 0.78 ns) and three weak gates with their inputs (2.8 ns vs. 2.51 ns limit). Repair runs at the typical corner only; a multi-corner repair would fix them.
 
 ### Whole chip with I/O pad ring (PADS=1)
 

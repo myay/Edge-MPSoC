@@ -24,14 +24,17 @@
 #                   antenna repair (scripts/or_grt.tcl)
 #   drt          -> OpenROAD: detailed routing, antenna check/repair, filler
 #                   cells (scripts/or_drt.tcl; THREADS, default all cores)
+#   final        -> OpenROAD: extraction (OpenRCX), final timing, design rules
+#                   and power at the typ, fast and slow corner, IR drop
+#                   (scripts/or_final.tcl)
 #
 # Checks (not part of the default run):
 #   corners      -> OpenROAD: timing and power of one checkpoint (default
 #                   6_cts, e.g. CHECKPOINT=7_grt) at the typ, fast and slow
 #                   corner (scripts/or_corners.tcl)
 #
-# Later stages (extraction and final STA, GDS) are added here as further
-# functions, each calling its own script in scripts/.
+# Later stages (GDS) are added here as further functions, each calling its
+# own script in scripts/.
 #
 # Optional environment variables:
 #   YOSYS      Yosys executable          (default: yosys)
@@ -68,7 +71,7 @@ STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt drt)
+ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt drt final)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -114,6 +117,18 @@ run_corners() {
    done
 }
 
+# Final stage: extraction + STA, one OpenROAD run per corner (the liberty
+# files differ; the extraction is the same and takes only seconds)
+run_final() {
+   mkdir -p "${BUILD_DIR}/pnr"
+   for corner in typ fast slow; do
+      PNR_CORNER="${corner}" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+      "${OPENROAD}" -no_splash -exit \
+         "${SCRIPT_DIR}/scripts/or_final.tcl" \
+         2>&1 | tee "${BUILD_DIR}/pnr/final_${corner}.log"
+   done
+}
+
 # -----------------------------------------------------------------------------
 # Main
 # -----------------------------------------------------------------------------
@@ -146,6 +161,7 @@ for stage in "${STAGES[@]}"; do
       cts)       run_openroad cts ;;
       grt)       run_openroad grt ;;
       drt)       run_openroad drt ;;
+      final)     run_final ;;
       corners)   run_corners ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]} corners)"; exit 1 ;;
    esac
