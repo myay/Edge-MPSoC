@@ -22,13 +22,16 @@
 #                   and hold with the real clock) (scripts/or_cts.tcl)
 #   grt          -> OpenROAD: global routing, repair with the routed wires,
 #                   antenna repair (scripts/or_grt.tcl)
+#   drt          -> OpenROAD: detailed routing, antenna check/repair, filler
+#                   cells (scripts/or_drt.tcl; THREADS, default all cores)
 #
 # Checks (not part of the default run):
-#   corners      -> OpenROAD: timing and power of the CTS checkpoint at the
-#                   typ, fast and slow corner (scripts/or_corners.tcl)
+#   corners      -> OpenROAD: timing and power of one checkpoint (default
+#                   6_cts, e.g. CHECKPOINT=7_grt) at the typ, fast and slow
+#                   corner (scripts/or_corners.tcl)
 #
-# Later place & route stages (detailed routing, ...) are added here as
-# further functions, each calling its own OpenROAD script in scripts/.
+# Later stages (extraction and final STA, GDS) are added here as further
+# functions, each calling its own script in scripts/.
 #
 # Optional environment variables:
 #   YOSYS      Yosys executable          (default: yosys)
@@ -65,7 +68,7 @@ STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt)
+ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt drt)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -142,6 +145,7 @@ for stage in "${STAGES[@]}"; do
       repair)    run_openroad repair ;;
       cts)       run_openroad cts ;;
       grt)       run_openroad grt ;;
+      drt)       run_openroad drt ;;
       corners)   run_corners ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]} corners)"; exit 1 ;;
    esac

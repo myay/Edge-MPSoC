@@ -49,13 +49,14 @@ cd asic/ihp130
 ./run.sh repair     # OpenROAD repair_design (needs the placement)
 ./run.sh cts        # OpenROAD clock tree synthesis + repair_timing (needs repair)
 ./run.sh grt        # OpenROAD global routing + repair + antennas (needs cts)
+./run.sh drt        # OpenROAD detailed routing + antennas + fillers (needs grt, about 30 min)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2200` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `230` with pads, `30` without), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2200` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `230` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` (executable, default `openroad`), `TOP`, `BUILD_DIR`.
 
 ```bash
-PADS=0 ./run.sh floorplan pdn pins place repair cts grt   # core only, pins at the die edge
+PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt   # core only, pins at the die edge
 ```
 
 Results are written to `asic/ihp130/build/`:
@@ -110,6 +111,11 @@ Results are written to `asic/ihp130/build/`:
 | `build/pnr/reports/7_grt/timing.rpt`, `setup_paths.rpt`, `drv_violations.rpt` | timing after global routing and repair |
 | `build/pnr/reports/7_grt/antenna.rpt` | remaining antenna violations (empty: none) |
 | `build/pnr/reports/7_grt/congestion*.rpt` | remaining congestion overflow per gcell (only written if there is overflow) |
+| `build/pnr/drt.log` | complete OpenROAD log of the detailed routing stage (violations per iteration) |
+| `build/pnr/8_drt.odb` | checkpoint after detailed routing and fillers |
+| `build/pnr/reports/8_drt/drc.rpt` | remaining design rule violations (empty: none) |
+| `build/pnr/reports/8_drt/antenna.rpt` | remaining antenna violations (empty: none) |
+| `build/pnr/reports/8_drt/area.rpt`, `layout.png` | area (with filler cells), picture of the routed die |
 | `build/pnr/corners_<corner>.log` | complete OpenROAD log of the corner check, per corner |
 | `build/pnr/reports/corners/6_cts_<corner>.rpt` | worst slack, TNS, violating endpoints and power per group at this corner |
 | `build/pnr/reports/corners/6_cts_<corner>_setup_path.rpt`, `_hold_path.rpt` | worst setup / hold path per clock at this corner |
@@ -129,7 +135,7 @@ Results are written to `asic/ihp130/build/`:
 | 5e. Repair (max slew / cap / fanout) | OpenROAD | done |
 | 5f. Clock tree synthesis + timing repair | OpenROAD | done |
 | 5g. Global routing + repair + antennas | OpenROAD | done |
-| 5h. Detailed routing + fillers | OpenROAD | planned |
+| 5h. Detailed routing + antennas + fillers | OpenROAD | done |
 | 6. GDS export (+ bond pads, seal ring) | KLayout | planned |
 
 ## Folder structure
@@ -561,6 +567,35 @@ Results (typical corner, core only):
 - **Timing got worse with real routes** (−0.531 ns before repair): the estimate from placement (one average layer, ideal lengths) was optimistic. `repair_timing` fixed it with 39 resized cells and 13 buffers (plus 20 hold buffers).
 - **Antennas**: 111 violations after routing, fixed with 137 jumpers and 42 diodes in a few iterations; 0 remaining. The jumpers lengthened one critical net slightly: −0.049 ns on one endpoint. This is left for the timing repair after detailed routing, where the wires change again anyway.
 - Remaining DRV: no slew or capacitance violations. The max fanout limit (8, `default_max_fanout` in the liberty file) is exceeded by a CTS buffer (fanout 16; clock nets are not repaired by `repair_design`) and by one macro output buffer (fanout 13; it is `dont_touch`).
+
+### Stage 8: detailed routing (drt)
+
+Global routing only planned the wires (which gcells and layers each net uses). Detailed routing (TritonRoute) draws the real wires on the tracks, with vias, following all design rules (width, spacing, via enclosure, ...). `scripts/or_drt.tcl` (ORFS `5_2_route` and `5_3_fillcell`):
+
+1. **`detailed_route`** on Metal2–Metal5 (`set_routing_layers`, as in global routing), with the route guides stored in the `7_grt` checkpoint. It works in iterations: the first pass routes everything and leaves design rule violations, the next passes rip up and reroute the wires around each violation until none are left. Log: `Number of violations = ...` per iteration; remaining violations in `drc.rpt`.
+2. **Antennas with the real wires**: `check_antennas`; while violations are left (at most 5 rounds): `repair_antennas` (diodes) and `detailed_route` again for the changed nets. A final check prints a warning if violations remain.
+3. **Filler cells** (`filler_placement`): the manufacturing rules need continuous wells and power rails along every row, so every gap between the cells is filled: larger gaps with decoupling cells (`sg13g2_decap_8`, `_4`: small capacitors between VDD and VSS, a local charge reservoir for the current peaks at the clock edges), the smallest with plain fillers (`sg13g2_fill_2`, `_1`). Fillers have no signal pins, so the routing is not affected. `report_stage` lists them separately.
+4. Checkpoint `8_drt.odb`. Timing with the real wires follows with extraction in the next stage (the router changes the wires only slightly compared to global routing).
+
+Detailed routing is the slowest stage and the only one that runs on several threads (`THREADS`, default all CPU cores).
+
+Results (typical netlist, 24 threads each, both runs in parallel):
+
+| | Core only (`PADS=0`) | Whole chip (`PADS=1`) |
+|---|---|---|
+| Design rule violations: first iteration → final | 33,307 → **0** | 35,328 → **0** |
+| Antenna violations after routing → final | 63 → **0** (107 + 5 diodes, 2 rounds) | 52 → **0** (91 + 11 diodes, 5 rounds) |
+| Wire length (detailed) | 2.23 m | 2.21 m |
+| Vias | 318,679 | 318,978 |
+| Standard cells (with diodes) | 44,138 | 44,244 |
+| Filler cells | 123,637 (1.32 mm²) | 123,467 (1.32 mm²) |
+| Runtime / peak memory | 35 min / 6.0 GB | 28 min / 5.9 GB |
+
+- **Clean routing** (as far as the router checks): no design rule and no antenna violations left, also at the SRAM macros, whose pins mostly lie off the routing tracks (warning `MPL-0002` in the floorplan). The first iteration leaves about 35,000 violations, the next iterations remove them.
+- **Not the final DRC**: the router skips some via enclosure rules of the tech LEF (warning `LEF58_ENCLOSURE with no CUTCLASS is not supported` for Via1–4, TopVia1–2 and Cont). The final check is the KLayout DRC with the IHP rule deck in the GDS stage.
+- **Wire length 2.2 m**, about 25 % shorter than the global routing estimate (2.9 m): the global router counts gcell-to-gcell distances, the detailed router draws the real, shorter paths inside the gcells.
+- **Antennas need the real wires**: after global routing all antennas were fixed on the planned wires, but the real wires create new ones (52 / 63 nets). Most are fixed in the first round; one net of the whole chip needed one more diode in each of three rounds.
+- **Runtime**: each antenna round reroutes the design (a few minutes per round), so most of the time is the first routing pass (about 8 min) plus the antenna rounds.
 
 ### Whole chip with I/O pad ring (PADS=1)
 

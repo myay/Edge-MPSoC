@@ -183,9 +183,12 @@ proc report_stage {name} {
    set core  [$block getCoreArea]
 
    # Area: sum of the cell sizes from the LEF, split into standard cells,
-   # macros and I/O pad ring cells (pads, corners, pad fillers; outside the
-   # core). Utilization = how much of the core area the cells cover.
+   # macros, filler cells (LEF CLASS CORE SPACER, inserted in stage drt) and
+   # I/O pad ring cells (pads, corners, pad fillers; outside the core).
+   # Utilization = how much of the core area the cells cover (without the
+   # fillers: they only fill the gaps).
    set std_area 0.0; set std_count 0
+   set fil_area 0.0; set fil_count 0
    set mac_area 0.0; set mac_count 0
    set pad_area 0.0; set pad_count 0
    foreach inst [$block getInsts] {
@@ -195,6 +198,8 @@ proc report_stage {name} {
          set mac_area [expr {$mac_area + $a}]; incr mac_count
       } elseif {[$m isPad]} {
          set pad_area [expr {$pad_area + $a}]; incr pad_count
+      } elseif {[$m isFiller]} {
+         set fil_area [expr {$fil_area + $a}]; incr fil_count
       } else {
          set std_area [expr {$std_area + $a}]; incr std_count
       }
@@ -209,6 +214,9 @@ proc report_stage {name} {
    puts $f [format "Core area:             %12.0f um2  (%.3f mm2)" $core_area [expr {$core_area / 1e6}]]
    puts $f [format "Macros:        %6d  %12.0f um2" $mac_count $mac_area]
    puts $f [format "Standard cells:%6d  %12.0f um2" $std_count $std_area]
+   if {$fil_count > 0} {
+      puts $f [format "Filler cells:  %6d  %12.0f um2  (gaps in the rows)" $fil_count $fil_area]
+   }
    if {$pad_count > 0} {
       puts $f [format "Pad ring cells:%6d  %12.0f um2  (pads, corners, fillers)" $pad_count $pad_area]
    }
