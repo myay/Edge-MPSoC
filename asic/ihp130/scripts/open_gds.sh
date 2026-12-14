@@ -8,6 +8,10 @@
 #   seal        -> build/gds/<top>_seal.gds    with seal ring, no fill
 #   <file>      -> any GDS file
 #
+# DRC markers are loaded too, if there are any: <file without .gds>_drc.lyrdb
+# next to the file (report folder) or build/drc/<top>_<top>_full.lyrdb
+# (shown in Tools -> Marker Browser).
+#
 # <top> is chip_top (PADS=1, default) or soc (PADS=0).
 # KLayout first shows only the top level (cells as boxes): press '*'
 # (Display -> Full Hierarchy) to see everything inside the cells.
@@ -48,9 +52,17 @@ if [ ! -d "$KL" ]; then
 fi
 command -v "$KLAYOUT" >/dev/null || { echo "KLayout not found: ${KLAYOUT} (scripts/install_klayout.sh)"; exit 1; }
 
+# DRC markers for this layout, if any
+MARKERS=()
+for db in "${FILE%.gds}_drc.lyrdb" "${BUILD_DIR}/drc/${CELL}_${CELL}_full.lyrdb"; do
+   if [ -f "$db" ] && [ "${1:-final}" = final -o "$db" = "${FILE%.gds}_drc.lyrdb" ]; then
+      MARKERS=(-m "$db"); echo "DRC markers: ${db}"; break
+   fi
+done
+
 echo "Opening ${FILE}"
 echo "Tip: press '*' to show the full hierarchy."
 
 # KLAYOUT_PATH: KLayout finds the PDK technology (sg13g2: layer names and
 # colours) and its PCell library there; -n sg13g2 selects the technology
-KLAYOUT_PATH="${KL}:${KL}/tech" exec "$KLAYOUT" -n sg13g2 "$FILE"
+KLAYOUT_PATH="${KL}:${KL}/tech" exec "$KLAYOUT" -n sg13g2 "$FILE" "${MARKERS[@]}"

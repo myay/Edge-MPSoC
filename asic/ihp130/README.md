@@ -67,10 +67,12 @@ cd asic/ihp130
 ./run.sh drt        # OpenROAD detailed routing + antennas + fillers (needs grt, about 30 min)
 ./run.sh final      # extraction + final timing / power at typ, fast, slow (needs drt, about 3 min)
 ./run.sh gds        # layout for the fab: build/gds/<top>.gds (needs drt, about 25 min)
+./run.sh drc        # design rule check of the GDS (needs gds, about 1 h)
+./run.sh report     # all results in build/report/ + one archive to copy (needs the stages before)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `KLAYOUT_PYTHON` (Python with the klayout package for the PDK DRC script, default `/opt/klayout-venv/bin/python`), `DRC_PARTS` (DRC processes in parallel, default `4`, each needs 2–3 GB RAM), `TOP`, `BUILD_DIR`.
 
 ```bash
 PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only, pins at the die edge
@@ -91,6 +93,48 @@ scripts/open_gds.sh merged   # or: seal, or any GDS file
 ```
 
 The pads now sit 140 µm inside the die (70 µm free for the seal ring, 70 µm bond pads), so the die grew from 2200 to 2480 µm; the core keeps its size. The stage results below are still from the 2200 µm die and will be updated.
+
+**Memory:** the active fill (step 4) needs about 23 GB of RAM in the PDK script. On a machine with less, the fill is killed by the system (`Killed`, see `sudo dmesg`). Run the `gds` stage on a machine with enough memory (see [below](#run-on-a-server-look-at-the-results-on-your-own-computer)).
+
+**Stage `drc`:** the PDK rule deck (`run_drc.py`, minimum rule set of the foundry precheck) checks every shape of `build/gds/<top>.gds`. Results in `build/drc/`: `summary.rpt` (violations per rule) and `<top>_<top>_full.lyrdb` (all markers). `scripts/open_gds.sh` loads the markers together with the layout (KLayout: Tools → Marker Browser).
+
+### Run on a server, look at the results on your own computer
+
+Some stages need more memory and time than a typical laptop, PC or virtual machine (VM) has. Measured for the whole chip (`PADS=1`) on a server with 48 cores:
+
+| Stage | Runtime | Peak memory | On a laptop / PC / VM with 16 GB RAM |
+|---|---|---|---|
+| `synth` … `grt` | a few minutes each | a few GB | fine |
+| `drt` | about 25 min | about 6 GB | fine, slower with fewer cores |
+| `final` | about 3 min | a few GB | fine |
+| `gds` | about 25 min (almost all in the fill) | **about 23 GB** (active fill) | **killed** (out of memory), even with 24 GB |
+| `drc` | about 1 h (two rule tables take almost all of it) | 2–3 GB per part (`DRC_PARTS`, default 4) | possible with `DRC_PARTS=2`, but slow (several hours) |
+| `report` | seconds | small | fine |
+
+Looking at the results needs neither. So the recommended way of working is: run the flow on a server, copy the results to your own computer and look at them there (KLayout, `openroad -gui`, the report). On your own computer the stages up to `final` still work, for example to try something quickly; `gds` and `drc` belong on the server.
+
+1. On the server: `./run.sh` (all stages, ends with `report`), or `./run.sh report` after single stages.
+2. The report stage collects everything in `build/report/` and packs it into one file: `build/report_<top>_<date>_<commit>.tar.gz` (about 50 MB). Copy this file (`scp`, or drag and drop from a mounted drive).
+3. On your computer (with this repository, the PDK and KLayout installed):
+
+```bash
+tar -xzf report_chip_top_<date>_<commit>.tar.gz        # unpacks into report/
+cat report/summary.md                                   # or open it in a Markdown viewer
+scripts/open_gds.sh report/files/chip_top.gds           # layout + DRC markers
+openroad -gui                                           # then: read_db report/files/8_drt.odb
+```
+
+Content of the report:
+
+| File | Content |
+|------|---------|
+| `summary.md` | one page: chip size and utilization, timing per corner (setup / hold slack, f_max, slew violations, power), IR drop, DRC violations per rule, runtime per stage, versions of flow (git commit), PDK, tools |
+| `images/` | layout picture of every stage (`1_floorplan.png` … `8_drt.png`) and of the final GDS (`10_gds.png`) |
+| `files/<top>.gds` | final layout (with seal ring and fill) |
+| `files/<top>_drc.lyrdb` | DRC markers |
+| `files/8_drt.odb` | routed design for `openroad -gui` |
+| `files/9_final.v` | final netlist |
+| `synth/`, `sta/`, `pnr/`, `gds/`, `drc/` | reports and logs of the stages |
 
 Results are written to `asic/ihp130/build/`:
 
