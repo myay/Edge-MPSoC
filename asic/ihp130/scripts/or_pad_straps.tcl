@@ -72,6 +72,20 @@ proc ps_pin_depth {master pin} {
    return $best
 }
 
+# Does the pin of the pad master have a shape on this layer within the depth
+# range {d0 d1} (um)? Then a strap on that layer connects by overlap alone.
+proc ps_pin_on_layer {master pin layer d0 d1} {
+   foreach mp [[$master findMTerm $pin] getMPins] {
+      foreach box [$mp getGeometry] {
+         if {[$box getTechLayer] ne $layer} continue
+         set b0 [expr {[$box yMin]/double($::ps_dbu)}]
+         set b1 [expr {[$box yMax]/double($::ps_dbu)}]
+         if {$b0 < $d1 && $b1 > $d0} { return 1 }
+      }
+   }
+   return 0
+}
+
 # Core ring of a net on the side of a pad: {layer d0 d1} (depth in um from
 # the outer edge of the pad)
 proc ps_ring {net inst} {
@@ -134,8 +148,12 @@ proc ps_vias {swire rect} {
 #     TopMetal1 (for vdd: the vss band)        -> TopMetal1 not allowed
 #   - the target ring is the inner one, the other ring lies in between, on
 #     the ring layer of this side              -> ring layer not allowed
-#   A via array is added where the strap changes layer: at the pad pin
-#   (TopMetal1) and at the ring (if the ring is on the other layer).
+#   A via array is added where the strap changes layer: at the ring (if the
+#   ring is on the other layer) and at the pad, but only if the pad has no
+#   pin shape on the strap layer there. The IHP power pads have their rail
+#   on TopMetal1 and TopMetal2 (with their own TopVia2 in between): a
+#   TopMetal2 strap simply overlaps it. Our own vias on top of the pad's
+#   vias merged into wrong shapes (DRC TV2.a / TV2.b).
 # -----------------------------------------------------------------------------
 
 set ps_count 0
@@ -176,7 +194,7 @@ foreach inst [$ps_block getInsts] {
    set sw [odb::dbSWire_create $net ROUTED]
    odb::dbSBox_create $sw $layer {*}$rect STRIPE
    set nv 0
-   if {$layer ne $ps_tm1} {
+   if {$layer ne $ps_tm1 && ![ps_pin_on_layer $master $pin $layer $pin_d0 $pin_d1]} {
       incr nv [ps_vias $sw [ps_rect $inst $u [expr {$u+$strap_width}] $pin_d0 $pin_d1]]
    }
    if {$layer ne $ring_layer} {
