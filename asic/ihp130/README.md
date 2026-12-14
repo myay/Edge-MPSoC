@@ -83,6 +83,13 @@ PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only,
 3. `<top>_seal.gds`: plus the seal ring around the die edge (PDK script `sealring.py`; whole chip only)
 4. `<top>.gds`: plus metal and active fill (PDK script `filler.py`; most of the 25 min). This is the file for the fab.
 
+Open the result in KLayout (with the IHP layer colours; press `*` to see inside the cells):
+
+```bash
+scripts/open_gds.sh          # final layout, build/gds/chip_top.gds
+scripts/open_gds.sh merged   # or: seal, or any GDS file
+```
+
 The pads now sit 140 µm inside the die (70 µm free for the seal ring, 70 µm bond pads), so the die grew from 2200 to 2480 µm; the core keeps its size. The stage results below are still from the 2200 µm die and will be updated.
 
 Results are written to `asic/ihp130/build/`:
