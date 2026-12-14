@@ -37,7 +37,7 @@ load_checkpoint 2_pdn
 
 # With pads (PADS=1) the ports are already placed: every port sits on the
 # bond area of its pad cell (floorplan stage, or_padring.tcl). The pads were
-# placed by hand close to their logic, so there is nothing to do here; the
+# placed by hand (or_padring.tcl), so there is nothing to do here; the
 # checkpoint is passed on unchanged.
 if {$pads} {
    puts "Pads: the ports are on their pad cells (floorplan stage), no pins to place."
@@ -51,22 +51,34 @@ set block [ord::get_db_block]
 set dbu   [$block getDbUnitsPerMicron]
 
 # -----------------------------------------------------------------------------
-# Step 1: keep the top edge free where the SRAMs are
-#   The SRAMs sit 10 um below the top core edge and block Metal1-4 (LEF: OBS).
-#   A pin there would have no room for its wire, so we exclude the top edge
-#   above each SRAM, plus the halo on both sides.
-#   -exclude top:<from>-<to>  (um, along the edge)
+# Step 1: keep the die edge free next to the macros
+#   The macros block Metal1-4 (LEF: OBS). A macro that sits next to a core
+#   edge (main SRAMs: top edge; FIFO macros: bottom and right edge) leaves no
+#   room for a pin wire on that edge, so we exclude the edge along the macro,
+#   plus the halo on both sides. Macros inside the core block nothing at the
+#   edge.
+#   -exclude <edge>:<from>-<to>  (um, along the edge)
 # -----------------------------------------------------------------------------
 
 set halo 10
+set core [$block getCoreArea]
+set near [expr {2 * $halo * $dbu}]   ;# "next to the edge": closer than 2 halos
 set excludes {}
 foreach inst [$block getInsts] {
-   if {[[$inst getMaster] isBlock]} {
-      set box  [$inst getBBox]
-      set from [expr {[$box xMin] / double($dbu) - $halo}]
-      set to   [expr {[$box xMax] / double($dbu) + $halo}]
-      lappend excludes -exclude [format "top:%.2f-%.2f" $from $to]
-      puts [format "No pins on the top edge from %.2f to %.2f um ([$inst getName])" $from $to]
+   if {![[$inst getMaster] isBlock]} { continue }
+   set box [$inst getBBox]
+   set x0 [expr {[$box xMin] / double($dbu) - $halo}]
+   set x1 [expr {[$box xMax] / double($dbu) + $halo}]
+   set y0 [expr {[$box yMin] / double($dbu) - $halo}]
+   set y1 [expr {[$box yMax] / double($dbu) + $halo}]
+   set edges {}
+   if {[$core yMax] - [$box yMax] < $near} { lappend edges [format "top:%.2f-%.2f"    $x0 $x1] }
+   if {[$box yMin] - [$core yMin] < $near} { lappend edges [format "bottom:%.2f-%.2f" $x0 $x1] }
+   if {[$box xMin] - [$core xMin] < $near} { lappend edges [format "left:%.2f-%.2f"   $y0 $y1] }
+   if {[$core xMax] - [$box xMax] < $near} { lappend edges [format "right:%.2f-%.2f"  $y0 $y1] }
+   foreach e $edges {
+      lappend excludes -exclude $e
+      puts "No pins on $e um ([$inst getName])"
    }
 }
 

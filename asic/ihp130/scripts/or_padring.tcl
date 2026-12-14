@@ -30,10 +30,11 @@ make_io_sites -horizontal_site sg13g2_ioSite -vertical_site sg13g2_ioSite \
 # Step 2: the pads
 #   Position = lower (south/north) or left (east/west) corner of the pad
 #   along its edge, in um from the die origin. Chosen by hand:
-#   - signal pads close to their logic (from the pin placement of the core
-#     flow: SPI at the top through the gap between the SRAMs, SPI inputs and
-#     mode outputs on the left, clock and reset on the right, trap at the
-#     bottom)
+#   - signal pads grouped by function: SPI at the top through the gap
+#     between the SRAMs, SPI inputs and mode outputs on the left, clock and
+#     reset on the right, trap at the bottom. Placement then pulls the logic
+#     of each port towards its pad (in the core flow, PADS=0, it is the other
+#     way round: the pins follow the logic)
 #   - on every edge one pad of each supply: VDD/VSS feed the core,
 #     IOVDD/IOVSS feed the pad drivers. Supply on all four edges keeps the
 #     current paths short (IR drop) and gives every bond wire a short return.
