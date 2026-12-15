@@ -69,6 +69,7 @@ cd asic/ihp130
 ./run.sh lec        # logic equivalence: synthesis netlist vs. final netlist (needs final, about 30 min)
 ./run.sh gds        # layout for the fab: build/gds/<top>.gds (needs drt, about 25 min)
 ./run.sh drc        # design rule check of the GDS (needs gds, about 1 h)
+./run.sh lvs        # layout versus schematic: GDS vs. final netlist (needs gds, about 2.5 h)
 ./run.sh report     # all results in build/report/ + one archive to copy (needs the stages before)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
@@ -100,6 +101,8 @@ The pads now sit 140 µm inside the die (70 µm free for the seal ring, 70 µm b
 
 **Stage `lec`:** logic equivalence check with Yosys EQY. Place & route changes the netlist (buffers, resized cells, swapped pins, cloned gates, clock tree, hold delay cells, antenna diodes); LEC proves that the final netlist `build/pnr/9_final.v` still has the function of the synthesis netlist. Cell functions come from the liberty file, SRAMs and pads are black boxes, cells without logic (fillers, decaps, antenna diodes, bond pads, pad ring corners and fillers) are removed first. EQY cuts both netlists at the signals with the same name (OpenROAD keeps the flip-flop names) into about 34,000 pieces and proves each with a SAT solver. Result in `build/lec/summary.rpt` (`EQUIVALENT`, or the pieces that failed; their Verilog in `build/lec/failed/`). Checked once on purpose: one NAND gate replaced by a NOR in the final netlist, LEC reported exactly that piece.
 
+**Stage `lvs`:** layout versus schematic with the PDK rule deck in KLayout. The reference netlist comes from OpenROAD (`write_cdl`, `scripts/or_lvs.tcl`) plus the SPICE netlists of the libraries (each subcircuit once: the two SRAM netlists share building blocks); decap cells are included, they contain transistors. The IHP pads and SRAM macros are black boxes (`scripts/lvs_deck.py` writes a copy of the PDK deck with `blank_circuit`): their own layouts do not match their own CDL netlists with the KLayout deck (ESD clamps, diodes, some SRAM blocks), and KLayout then skips every cell that contains them, i.e. the whole chip. As black boxes, their connections are compared, not their inside; all standard cells and all wiring are compared down to the transistors. The seal ring and the guard rings of the pad ring touch the substrate; the deck extracts them as substrate ties (`ptap1`) on the chip level. They are not part of the OpenROAD netlist and are removed there (the cells keep theirs). Result in `build/lvs/summary.rpt`, details in `build/lvs/<top>.lvsdb` (KLayout: netlist browser).
+
 **Stage `drc`:** the PDK rule deck (`run_drc.py`, minimum rule set of the foundry precheck) checks every shape of `build/gds/<top>.gds`. Results in `build/drc/`: `summary.rpt` (violations per rule) and `<top>_<top>_full.lyrdb` (all markers). `scripts/open_gds.sh` loads the markers together with the layout (KLayout: Tools → Marker Browser).
 
 ### Run on a server, look at the results on your own computer
@@ -114,6 +117,7 @@ Some stages need more memory and time than a typical laptop, PC or virtual machi
 | `gds` | about 25 min (almost all in the fill) | **about 23 GB** (active fill) | **killed** (out of memory), even with 24 GB |
 | `lec` | about 30 min (40 parallel proofs) | about 2 GB, plus about 4 GB of temporary files | possible with `LEC_JOBS=4`, but several hours |
 | `drc` | about 1 h (two rule tables take almost all of it) | 2–3 GB per part (`DRC_PARTS`, default 4) | possible with `DRC_PARTS=2`, but slow (several hours) |
+| `lvs` | about 2.5 h (one process) | about 5 GB | possible, slower |
 | `report` | seconds | small | fine |
 
 Looking at the results needs neither. So the recommended way of working is: run the flow on a server, copy the results to your own computer and look at them there (KLayout, `openroad -gui`, the report). On your own computer the stages up to `final` still work, for example to try something quickly; `gds` and `drc` belong on the server.

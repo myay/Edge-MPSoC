@@ -38,6 +38,10 @@
 #   lec          -> logic equivalence check of the synthesis netlist and the
 #                   final netlist (Yosys EQY): did place & route keep the
 #                   function? (needs final, about 30 min on a server)
+#   lvs          -> layout versus schematic: the circuit extracted from the
+#                   GDS against the final netlist (KLayout, PDK rule deck,
+#                   pads and SRAMs as black boxes; scripts/or_lvs.tcl,
+#                   lvs_deck.py, lvs_summary.py; needs gds, about 2.5 h)
 #   report       -> all results of the run in build/report/ (summary.md,
 #                   images, GDS, DRC markers, reports, logs) and packed into
 #                   one file build/report_<top>_<date>_<commit>.tar.gz
@@ -48,8 +52,8 @@
 #                   6_cts, e.g. CHECKPOINT=7_grt) at the typ, fast and slow
 #                   corner (scripts/or_corners.tcl)
 #
-# Later stages (LVS) are added here as further functions, each calling its
-# own script in scripts/.
+# Each stage is a function below (run_<stage>), calling its own script in
+# scripts/.
 #
 # Optional environment variables:
 #   YOSYS      Yosys executable          (default: yosys)
@@ -98,7 +102,7 @@ EQY="${EQY:-eqy}"
 LEC_JOBS="${LEC_JOBS:-$(nproc)}"
 STA_CORNERS="${STA_CORNERS:-typ slow}"
 
-ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt drt final lec gds drc report)
+ALL_STAGES=(synth sta floorplan pdn pins place repair cts grt drt final lec gds drc lvs report)
 
 # -----------------------------------------------------------------------------
 # Stages
@@ -346,6 +350,53 @@ EOF
    cat "${dir}/summary.rpt"
 }
 
+# LVS stage: layout versus schematic. KLayout extracts the circuit from the
+# GDS (transistors from the layers, connections from metal and vias) and
+# compares it with the reference netlist from OpenROAD.
+#   1. reference netlist: scripts/or_lvs.tcl -> build/lvs/<top>.cdl
+#   2. rule deck: copy of the PDK deck with the IHP pads and SRAM macros as
+#      black boxes (scripts/lvs_deck.py) -> build/lvs/<top>.lvs
+#   3. extraction and comparison (KLayout, about 2.5 h, about 5 GB RAM),
+#      with the same settings as the PDK script run_lvs.py
+#   4. summary per circuit (scripts/lvs_summary.py) -> build/lvs/summary.rpt
+# Output also: <top>.lvsdb (both netlists and their cross reference, for
+# KLayout's netlist browser), <top>_extracted.cir, <top>.log.
+run_lvs() {
+   local dir="${BUILD_DIR}/lvs"
+   local top="${TOP}"
+   [ "${PADS:-1}" = 1 ] && top="chip_top"
+   local gds="${BUILD_DIR}/gds/${top}.gds"
+   local deck="${PDK_ROOT}/IHP-Open-PDK/ihp-sg13g2/libs.tech/klayout/tech/lvs/sg13g2.lvs"
+   [ -f "${gds}" ] || { echo "GDS not found: ${gds} (run ./run.sh gds first)"; exit 1; }
+   [ -x "${KLAYOUT_PYTHON}" ] || { echo "Python not found: ${KLAYOUT_PYTHON} (scripts/install_klayout.sh or set KLAYOUT_PYTHON)"; exit 1; }
+   rm -rf "${dir}"
+   mkdir -p "${dir}"
+
+   echo "--- LVS step 1: reference netlist (OpenROAD write_cdl)"
+   "${OPENROAD}" -no_splash -exit "${SCRIPT_DIR}/scripts/or_lvs.tcl" \
+      2>&1 | tee "${dir}/cdl.log"
+
+   echo "--- LVS step 2: rule deck with black boxes"
+   python3 "${SCRIPT_DIR}/scripts/lvs_deck.py" "${deck}" "${dir}/${top}.lvs"
+
+   echo "--- LVS step 3: extraction and comparison (KLayout, about 2.5 h)"
+   ( cd "${dir}" && "${KLAYOUT}" -b -r "${dir}/${top}.lvs" \
+      -rd run_mode=deep -rd no_net_names=false -rd spice_comments=false \
+      -rd net_only=false -rd top_lvl_pins=false -rd no_simplify=false \
+      -rd no_series_res=false -rd no_parallel_res=false -rd combine_devices=false \
+      -rd disable_tap_extraction=false -rd purge=false -rd purge_nets=false \
+      -rd purge_devices=false -rd ignore_top_ports_mismatch=false -rd 'implicit_nets=""' \
+      -rd topcell="${top}" -rd input="${gds}" -rd schematic="${dir}/${top}.cdl" \
+      -rd report="${dir}/${top}.lvsdb" -rd log="${dir}/${top}.log" \
+      -rd target_netlist="${dir}/${top}_extracted.cir" \
+      > "${dir}/klayout.log" 2>&1 ) || true
+   [ -f "${dir}/${top}.lvsdb" ] || { echo "LVS result not found (see ${dir}/klayout.log)"; exit 1; }
+
+   echo "--- LVS step 4: summary"
+   "${KLAYOUT_PYTHON}" "${SCRIPT_DIR}/scripts/lvs_summary.py" \
+      "${dir}/${top}.lvsdb" "${dir}/${top}.log" "${dir}/summary.rpt"
+}
+
 # Report stage: collect the results (scripts/report.py), then pack them into
 # one archive. The versions of tools, PDK and flow go into the report, so
 # every result can be traced back.
@@ -420,6 +471,7 @@ for stage in "${STAGES[@]}"; do
       gds)       run_gds ;;
       drc)       run_drc ;;
       lec)       run_lec ;;
+      lvs)       run_lvs ;;
       report)    run_report ;;
       corners)   run_corners ;;
       *)     echo "Unknown stage: ${stage} (available: ${ALL_STAGES[*]} corners)"; exit 1 ;;

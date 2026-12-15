@@ -9,12 +9,13 @@
 #
 # Collects what the stages left in build/ (nothing is computed again):
 #   summary.md      one page: chip size, timing per corner, power, IR drop,
-#                   DRC, LEC, runtimes, tool / PDK / flow versions
+#                   DRC, LEC, LVS, runtimes, tool / PDK / flow versions
 #   images/         layout picture of every stage, picture of the final GDS
 #   files/          <top>.gds (final layout), <top>_drc.lyrdb (DRC markers,
 #                   KLayout Marker Browser), 8_drt.odb (for openroad -gui),
 #                   9_final.v (final netlist)
-#   synth/ sta/ pnr/ gds/ drc/ lec/   the reports and logs of the stages
+#   synth/ sta/ pnr/ gds/ drc/ lec/ lvs/   the reports and logs of the stages
+#                   (not the LVS database, about 0.5 GB: it stays in build/lvs/)
 # Missing results (stage not run) are marked as "not run".
 # Versions are passed by run.sh in environment variables (VERSION_*).
 # Only the Python standard library is used.
@@ -92,6 +93,9 @@ for entry in ("summary.rpt", "drc.log"):
     copy(os.path.join(build, "drc", entry), os.path.join(rep, "drc"))
 for entry in ("summary.rpt", "eqy.log", "lec.eqy", "failed"):
     copy(os.path.join(build, "lec", entry), os.path.join(rep, "lec"))
+# not the .lvsdb (about 0.5 GB): it stays in build/lvs/ on the machine of the run
+for entry in ("summary.rpt", f"{top}.log", "cdl.log"):
+    copy(os.path.join(build, "lvs", entry), os.path.join(rep, "lvs"))
 
 images = os.path.join(rep, "images")
 stages = sorted(d for d in os.listdir(os.path.join(pnr, "reports"))
@@ -188,6 +192,17 @@ if lec:
     md.append("```")
 else:
     md.append("Not run (stage lec).")
+md.append("")
+
+md.append("## LVS (layout vs. final netlist; pads and SRAMs as black boxes)")
+md.append("")
+lvs = read(os.path.join(build, "lvs", "summary.rpt"))
+if lvs:
+    md.append("```")
+    md.append(lvs.rstrip())
+    md.append("```")
+else:
+    md.append("Not run (stage lvs).")
 md.append("")
 
 md.append("## Runtimes")
