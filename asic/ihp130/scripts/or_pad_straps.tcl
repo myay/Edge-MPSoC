@@ -125,14 +125,45 @@ proc ps_conflict {layer rect other_net} {
    return 0
 }
 
-# Array of TopVia2 (TopMetal1 <-> TopMetal2) inside a rectangle (dbu)
-proc ps_vias {swire rect} {
+# TopVia2 of a net that already exist near a rectangle (dbu): their boxes
+# (landing pads), grown by a small margin. A new via whose box touches one of
+# them is left out: two via arrays on top of each other merge into wrong
+# shapes (DRC TV2.a width, TV2.b spacing). The margin keeps the cut spacing:
+# landing pads 1.9 um apart -> cuts 1.0 um apart, rule 1.06 um.
+proc ps_existing_vias {net rect} {
+   lassign $rect x0 y0 x1 y1
+   set m [expr {round(0.1 * $::ps_dbu)}]
+   set boxes {}
+   foreach sw [$net getSWires] {
+      foreach b [$sw getWires] {
+         if {![$b isVia]} continue
+         set v [$b getTechVia]
+         if {$v eq "NULL"} { set v [$b getBlockVia] }
+         if {$v eq "NULL" || [$v getBottomLayer] ne $::ps_tm1 || [$v getTopLayer] ne $::ps_tm2} continue
+         if {[$b xMax] < $x0 || [$b xMin] > $x1 || [$b yMax] < $y0 || [$b yMin] > $y1} continue
+         lappend boxes [list [expr {[$b xMin]-$m}] [expr {[$b yMin]-$m}] \
+                             [expr {[$b xMax]+$m}] [expr {[$b yMax]+$m}]]
+      }
+   }
+   return $boxes
+}
+
+# Array of TopVia2 (TopMetal1 <-> TopMetal2) inside a rectangle (dbu),
+# leaving out the places where the net already has a TopVia2
+proc ps_vias {swire rect net} {
    lassign $rect x0 y0 x1 y1
    set p [expr {round($::via_pitch * $::ps_dbu)}]
    set h [expr {round($::via_half  * $::ps_dbu)}]
+   set existing [ps_existing_vias $net $rect]
    set n 0
    for {set x [expr {$x0+$h}]} {$x <= $x1-$h} {incr x $p} {
       for {set y [expr {$y0+$h}]} {$y <= $y1-$h} {incr y $p} {
+         set free 1
+         foreach e $existing {
+            lassign $e ex0 ey0 ex1 ey1
+            if {$x-$h < $ex1 && $x+$h > $ex0 && $y-$h < $ey1 && $y+$h > $ey0} { set free 0; break }
+         }
+         if {!$free} continue
          odb::dbSBox_create $swire $::ps_via $x $y STRIPE
          incr n
       }
@@ -195,10 +226,10 @@ foreach inst [$ps_block getInsts] {
    odb::dbSBox_create $sw $layer {*}$rect STRIPE
    set nv 0
    if {$layer ne $ps_tm1 && ![ps_pin_on_layer $master $pin $layer $pin_d0 $pin_d1]} {
-      incr nv [ps_vias $sw [ps_rect $inst $u [expr {$u+$strap_width}] $pin_d0 $pin_d1]]
+      incr nv [ps_vias $sw [ps_rect $inst $u [expr {$u+$strap_width}] $pin_d0 $pin_d1] $net]
    }
    if {$layer ne $ring_layer} {
-      incr nv [ps_vias $sw [ps_rect $inst $u [expr {$u+$strap_width}] $ring_d0 $ring_d1]]
+      incr nv [ps_vias $sw [ps_rect $inst $u [expr {$u+$strap_width}] $ring_d0 $ring_d1] $net]
    }
    puts [format "Strap %-12s %s side %s: %s, depth %.1f-%.1f um, %d vias" \
       [$inst getName] $net_name $side [$layer getName] $pin_d0 $ring_d1 $nv]
