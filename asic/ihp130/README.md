@@ -240,7 +240,11 @@ Results are written to `asic/ihp130/build/`:
 | 5g. Global routing + repair + antennas | OpenROAD | done |
 | 5h. Detailed routing + antennas + fillers | OpenROAD | done |
 | 5i. Extraction + final timing / power (typ, fast, slow) | OpenROAD (OpenRCX, OpenSTA) | done |
-| 6. GDS export (+ bond pads, seal ring) | KLayout | planned |
+| 6. Logic equivalence: final netlist vs. synthesis netlist | Yosys EQY | done |
+| 7. GDS: merge, seal ring, fill (bond pads in the floorplan) | KLayout + PDK scripts | done |
+| 8. Design rule check (DRC) | KLayout + PDK rule deck | done |
+| 9. Layout versus schematic (LVS) | KLayout + PDK rule deck | done |
+| 10. Report: all results in one folder and archive | Python | done |
 
 ## Folder structure
 
@@ -432,7 +436,7 @@ To see which cells belong to which top-level module (NPU, PicoRV32, crossbar, ..
 
 The floorplan decides the "map" of the chip before any standard cell is placed:
 
-1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm core only, 2200 µm with pads); the core is the inner area for cells, `CORE_MARGIN` (30 µm, with pads 230 µm) away from the edge. The margin stays free for the power ring and pins (or the pad ring).
+1. **Die and core**: a square die (`DIE_SIZE`, default 1800 µm core only, 2480 µm with pads); the core is the inner area for cells, `CORE_MARGIN` (30 µm, with pads 370 µm) away from the edge. The margin stays free for the power ring and pins (or the pad ring, bond pads and seal ring).
 2. **Rows and tracks**: the core is filled with rows of `CoreSite` (0.48 × 3.78 µm, from the cell LEF): every standard cell is one row high. `make_tracks` creates the routing grid per metal layer from the tech LEF.
 3. **Pad ring** (only with pads): `scripts/or_padring.tcl`, see [Whole chip with I/O pad ring](#whole-chip-with-io-pad-ring-pads1).
 4. **SRAM macros**: placed by hand. Both macro types have all signal pins on the bottom edge (Metal2), and the pins must face standard cells.
