@@ -78,12 +78,13 @@ Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CL
 PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only, pins at the die edge
 ```
 
-**Stage `gds`** (new, description of the results follows): four steps, each with its own file in `build/gds/`, so every step can be opened in KLayout:
+**Stage `gds`** (new, description of the results follows): five steps, each with its own file in `build/gds/`, so every step can be opened in KLayout:
 
 1. `<top>.def`: the routed layout exported from OpenROAD (`scripts/or_gds.tcl`)
 2. `<top>_merged.gds`: merged with the layouts of the library cells (standard cells, SRAMs, pads, bond pads) in KLayout (`scripts/kl_gds.py`)
 3. `<top>_seal.gds`: plus the seal ring around the die edge (PDK script `sealring.py`; whole chip only)
-4. `<top>.gds`: plus metal and active fill (PDK script `filler.py`; most of the 25 min). This is the file for the fab.
+4. `<top>.gds`: plus metal and active fill (the PDK fill scripts, run by `scripts/kl_fill.py`; most of the 25 min). This is the file for the fab. The metal fill is denser than the PDK default on Metal2/3 (0.42 µm between fill squares instead of 1.5–2 µm, the minimum of the rules) and Metal4 (1.0 µm), because the dense core otherwise has too little metal in some 800 × 800 µm windows (DRC `M2Fil.h`, `M3Fil.h`, `M4Fil.h`); Metal4/5 must not exceed 60 % for the whole chip (`M4.k`, `M5.k`).
+5. `<top>.png`: picture of the final layout.
 
 Open the result in KLayout (with the IHP layer colours; press `*` to see inside the cells):
 

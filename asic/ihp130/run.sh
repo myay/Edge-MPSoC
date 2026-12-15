@@ -29,8 +29,9 @@
 #                   (scripts/or_final.tcl)
 #   gds          -> layout for the fab (build/gds/<top>.gds): DEF export
 #                   (scripts/or_gds.tcl), merge with the cell layouts in
-#                   KLayout (scripts/kl_gds.py), seal ring (with pads) and
-#                   metal / active fill (PDK scripts sealring.py, filler.py)
+#                   KLayout (scripts/kl_gds.py), seal ring (with pads, PDK
+#                   script sealring.py) and metal / active fill (PDK fill
+#                   scripts, scripts/kl_fill.py)
 #   drc          -> design rule check of the GDS with the PDK rule deck
 #                   (KLayout, run_drc.py, minimum rule set of the foundry
 #                   precheck); summary per rule (scripts/drc_summary.py)
@@ -148,7 +149,7 @@ run_final() {
    done
 }
 
-# GDS stage: four steps, each with its own output file in build/gds/, so
+# GDS stage: five steps, each with its own output file in build/gds/, so
 # every step can be looked at in KLayout:
 #   1. <top>.def         routed layout from OpenROAD (+ libraries.txt)
 #   2. <top>_merged.gds  DEF + library cell layouts
@@ -198,10 +199,10 @@ run_gds() {
       unfilled="${dir}/${top}_seal.gds"
    fi
 
-   # filler.py finds its fill scripts through PDK_ROOT/PDK (PDK layout)
-   echo "--- GDS step 4: fill (PDK filler.py)"
-   PDK_ROOT="${pdk}" PDK=ihp-sg13g2 \
-   "${KLAYOUT}" -n sg13g2 -zz -r "${kl}/tech/scripts/filler.py" \
+   # The PDK fill scripts, with our metal fill distances (scripts/kl_fill.py)
+   echo "--- GDS step 4: fill (PDK fill scripts, about 25 min, needs about 23 GB RAM)"
+   "${KLAYOUT}" -n sg13g2 -zz -r "${SCRIPT_DIR}/scripts/kl_fill.py" \
+      -rd pdk_dir="${pdk}/ihp-sg13g2" \
       -rd output_file="${dir}/${top}.gds" "${unfilled}" \
       2>&1 | tee "${dir}/fill.log"
    [ -s "${dir}/${top}.gds" ] || { echo "GDS not written: ${dir}/${top}.gds"; exit 1; }
