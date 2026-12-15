@@ -66,13 +66,14 @@ cd asic/ihp130
 ./run.sh grt        # OpenROAD global routing + repair + antennas (needs cts)
 ./run.sh drt        # OpenROAD detailed routing + antennas + fillers (needs grt, about 30 min)
 ./run.sh final      # extraction + final timing / power at typ, fast, slow (needs drt, about 3 min)
+./run.sh lec        # logic equivalence: synthesis netlist vs. final netlist (needs final, about 30 min)
 ./run.sh gds        # layout for the fab: build/gds/<top>.gds (needs drt, about 25 min)
 ./run.sh drc        # design rule check of the GDS (needs gds, about 1 h)
 ./run.sh report     # all results in build/report/ + one archive to copy (needs the stages before)
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `KLAYOUT_PYTHON` (Python with the klayout package for the PDK DRC script, default `/opt/klayout-venv/bin/python`), `DRC_PARTS` (DRC processes in parallel, default `4`, each needs 2–3 GB RAM), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `KLAYOUT_PYTHON` (Python with the klayout package for the PDK DRC script, default `/opt/klayout-venv/bin/python`), `DRC_PARTS` (DRC processes in parallel, default `4`, each needs 2–3 GB RAM), `EQY` (Yosys EQY executable, default `eqy`, OSS CAD Suite), `LEC_JOBS` (LEC proofs in parallel, default all CPU cores), `TOP`, `BUILD_DIR`.
 
 ```bash
 PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only, pins at the die edge
@@ -97,6 +98,8 @@ The pads now sit 140 µm inside the die (70 µm free for the seal ring, 70 µm b
 
 **Memory:** the active fill (step 4) needs about 23 GB of RAM in the PDK script. On a machine with less, the fill is killed by the system (`Killed`, see `sudo dmesg`). Run the `gds` stage on a machine with enough memory (see [below](#run-on-a-server-look-at-the-results-on-your-own-computer)).
 
+**Stage `lec`:** logic equivalence check with Yosys EQY. Place & route changes the netlist (buffers, resized cells, swapped pins, cloned gates, clock tree, hold delay cells, antenna diodes); LEC proves that the final netlist `build/pnr/9_final.v` still has the function of the synthesis netlist. Cell functions come from the liberty file, SRAMs and pads are black boxes, cells without logic (fillers, decaps, antenna diodes, bond pads, pad ring corners and fillers) are removed first. EQY cuts both netlists at the signals with the same name (OpenROAD keeps the flip-flop names) into about 34,000 pieces and proves each with a SAT solver. Result in `build/lec/summary.rpt` (`EQUIVALENT`, or the pieces that failed; their Verilog in `build/lec/failed/`). Checked once on purpose: one NAND gate replaced by a NOR in the final netlist, LEC reported exactly that piece.
+
 **Stage `drc`:** the PDK rule deck (`run_drc.py`, minimum rule set of the foundry precheck) checks every shape of `build/gds/<top>.gds`. Results in `build/drc/`: `summary.rpt` (violations per rule) and `<top>_<top>_full.lyrdb` (all markers). `scripts/open_gds.sh` loads the markers together with the layout (KLayout: Tools → Marker Browser).
 
 ### Run on a server, look at the results on your own computer
@@ -109,6 +112,7 @@ Some stages need more memory and time than a typical laptop, PC or virtual machi
 | `drt` | about 25 min | about 6 GB | fine, slower with fewer cores |
 | `final` | about 3 min | a few GB | fine |
 | `gds` | about 25 min (almost all in the fill) | **about 23 GB** (active fill) | **killed** (out of memory), even with 24 GB |
+| `lec` | about 30 min (40 parallel proofs) | about 2 GB, plus about 4 GB of temporary files | possible with `LEC_JOBS=4`, but several hours |
 | `drc` | about 1 h (two rule tables take almost all of it) | 2–3 GB per part (`DRC_PARTS`, default 4) | possible with `DRC_PARTS=2`, but slow (several hours) |
 | `report` | seconds | small | fine |
 

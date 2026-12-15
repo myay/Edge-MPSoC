@@ -9,12 +9,12 @@
 #
 # Collects what the stages left in build/ (nothing is computed again):
 #   summary.md      one page: chip size, timing per corner, power, IR drop,
-#                   DRC, runtimes, tool / PDK / flow versions
+#                   DRC, LEC, runtimes, tool / PDK / flow versions
 #   images/         layout picture of every stage, picture of the final GDS
 #   files/          <top>.gds (final layout), <top>_drc.lyrdb (DRC markers,
 #                   KLayout Marker Browser), 8_drt.odb (for openroad -gui),
 #                   9_final.v (final netlist)
-#   synth/ sta/ pnr/ gds/ drc/   the reports and logs of the stages
+#   synth/ sta/ pnr/ gds/ drc/ lec/   the reports and logs of the stages
 # Missing results (stage not run) are marked as "not run".
 # Versions are passed by run.sh in environment variables (VERSION_*).
 # Only the Python standard library is used.
@@ -90,6 +90,8 @@ for entry in ("def.log", "merge.log", "seal.log", "fill.log", "libraries.txt"):
     copy(os.path.join(build, "gds", entry), os.path.join(rep, "gds"))
 for entry in ("summary.rpt", "drc.log"):
     copy(os.path.join(build, "drc", entry), os.path.join(rep, "drc"))
+for entry in ("summary.rpt", "eqy.log", "lec.eqy", "failed"):
+    copy(os.path.join(build, "lec", entry), os.path.join(rep, "lec"))
 
 images = os.path.join(rep, "images")
 stages = sorted(d for d in os.listdir(os.path.join(pnr, "reports"))
@@ -175,6 +177,17 @@ if drc:
     md.append(f"Markers: `files/{top}_drc.lyrdb` (see below).")
 else:
     md.append("Not run (stage drc).")
+md.append("")
+
+md.append("## LEC (synthesis netlist vs. final netlist)")
+md.append("")
+lec = read(os.path.join(build, "lec", "summary.rpt"))
+if lec:
+    md.append("```")
+    md.append(lec.rstrip())
+    md.append("```")
+else:
+    md.append("Not run (stage lec).")
 md.append("")
 
 md.append("## Runtimes")
