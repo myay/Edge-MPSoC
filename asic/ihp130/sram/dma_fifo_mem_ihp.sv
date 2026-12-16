@@ -7,8 +7,9 @@
 //
 // Inside: DATA_WIDTH/32 IHP two-port SRAM macros RM_IHPSG13_2P_64x32_c2
 // (64 words x 32 bit each) side by side. Port A only writes, port B only
-// reads, both on the same clock. The macro has 64 words; with ADDR_WIDTH = 5
-// (32 FIFO entries) the upper half is unused.
+// reads, both on the same clock. The macro has 64 words; the DMAs use
+// ADDR_WIDTH = 6 (64 FIFO entries), so all rows are used (with ADDR_WIDTH = 5
+// the upper half would stay unused).
 //
 // Behavior, same as the flip-flop array with registered read in the DMA:
 //   - write: mem[waddr_i] <= wdata_i at the clock edge when we_i = 1
@@ -22,7 +23,7 @@
 
 module dma_fifo_mem_ihp #(
    parameter int unsigned DATA_WIDTH = 64,
-   parameter int unsigned ADDR_WIDTH = 5
+   parameter int unsigned ADDR_WIDTH = 6
 )(
    input  logic                  clk_i,
 

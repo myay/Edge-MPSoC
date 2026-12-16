@@ -148,7 +148,17 @@ parameter OFFSET_MASK = AXI_STRB_WIDTH > 1 ? {OFFSET_WIDTH{1'b1}} : 0;
 parameter ADDR_MASK = {AXI_ADDR_WIDTH{1'b1}} << $clog2(AXI_STRB_WIDTH);
 parameter CYCLE_COUNT_WIDTH = LEN_WIDTH - AXI_BURST_SIZE + 1;
 
-parameter OUTPUT_FIFO_ADDR_WIDTH = 5;
+parameter OUTPUT_FIFO_ADDR_WIDTH = 6;  // 64 entries (was 5 = 32): fills the 64-word IHP FIFO SRAM macros
+
+// Stop accepting new data when only OUTPUT_FIFO_RESERVE entries are free
+
+// (was: at half full). The reserve covers the data that is still on its
+
+// way when the stop signal (registered) arrives: 2 entries, see
+
+// asic/ihp130/sim/tb_dma_equiv.sv; 4 leaves a safety margin.
+
+parameter OUTPUT_FIFO_RESERVE = 4;
 
 // bus width assertions
 initial begin
@@ -626,7 +636,7 @@ reg [AXIS_USER_WIDTH-1:0] m_axis_read_data_tuser_reg  = {AXIS_USER_WIDTH{1'b0}};
 
 reg [OUTPUT_FIFO_ADDR_WIDTH+1-1:0] out_fifo_wr_ptr_reg = 0;
 reg [OUTPUT_FIFO_ADDR_WIDTH+1-1:0] out_fifo_rd_ptr_reg = 0;
-reg out_fifo_half_full_reg = 1'b0;
+reg out_fifo_almost_full_reg = 1'b0;
 
 wire out_fifo_full = out_fifo_wr_ptr_reg == (out_fifo_rd_ptr_reg ^ {1'b1, {OUTPUT_FIFO_ADDR_WIDTH{1'b0}}});
 wire out_fifo_empty = out_fifo_wr_ptr_reg == out_fifo_rd_ptr_reg;
@@ -644,7 +654,7 @@ reg [AXIS_DEST_WIDTH-1:0] out_fifo_tdest[2**OUTPUT_FIFO_ADDR_WIDTH-1:0];
 (* ram_style = "distributed", ramstyle = "no_rw_check, mlab" *)
 reg [AXIS_USER_WIDTH-1:0] out_fifo_tuser[2**OUTPUT_FIFO_ADDR_WIDTH-1:0];
 
-assign m_axis_read_data_tready_int = !out_fifo_half_full_reg;
+assign m_axis_read_data_tready_int = !out_fifo_almost_full_reg;
 
 assign m_axis_read_data_tdata  = m_axis_read_data_tdata_reg;
 assign m_axis_read_data_tkeep  = AXIS_KEEP_ENABLE ? m_axis_read_data_tkeep_reg : {AXIS_KEEP_WIDTH{1'b1}};
@@ -657,7 +667,7 @@ assign m_axis_read_data_tuser  = AXIS_USER_ENABLE ? m_axis_read_data_tuser_reg :
 always @(posedge clk) begin
     m_axis_read_data_tvalid_reg <= m_axis_read_data_tvalid_reg && !m_axis_read_data_tready;
 
-    out_fifo_half_full_reg <= $unsigned(out_fifo_wr_ptr_reg - out_fifo_rd_ptr_reg) >= 2**(OUTPUT_FIFO_ADDR_WIDTH-1);
+    out_fifo_almost_full_reg <= $unsigned(out_fifo_wr_ptr_reg - out_fifo_rd_ptr_reg) >= 2**OUTPUT_FIFO_ADDR_WIDTH - OUTPUT_FIFO_RESERVE;
 
     if (!out_fifo_full && m_axis_read_data_tvalid_int) begin
         out_fifo_tdata[out_fifo_wr_ptr_reg[OUTPUT_FIFO_ADDR_WIDTH-1:0]] <= m_axis_read_data_tdata_int;

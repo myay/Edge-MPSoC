@@ -154,7 +154,12 @@ module axi_dma_wr #
    parameter			      CYCLE_COUNT_WIDTH = LEN_WIDTH - AXI_BURST_SIZE + 1;
 
    parameter			      STATUS_FIFO_ADDR_WIDTH = 5;
-   parameter			      OUTPUT_FIFO_ADDR_WIDTH = 5;
+   parameter			      OUTPUT_FIFO_ADDR_WIDTH = 6;  // 64 entries (was 5 = 32): fills the 64-word IHP FIFO SRAM macros
+   // Stop accepting new data when only OUTPUT_FIFO_RESERVE entries are free
+   // (was: at half full). The reserve covers the data that is still on its
+   // way when the stop signal (registered) arrives: 2 entries, see
+   // asic/ihp130/sim/tb_dma_equiv.sv; 4 leaves a safety margin.
+   parameter			      OUTPUT_FIFO_RESERVE = 4;
 
    // bus width assertions
    initial begin
@@ -891,7 +896,7 @@ module axi_dma_wr #
 
    reg [OUTPUT_FIFO_ADDR_WIDTH+1-1:0] out_fifo_wr_ptr_reg = 0;
    reg [OUTPUT_FIFO_ADDR_WIDTH+1-1:0] out_fifo_rd_ptr_reg = 0;
-   reg				      out_fifo_half_full_reg = 1'b0;
+   reg				      out_fifo_almost_full_reg = 1'b0;
 
    wire				      out_fifo_full = out_fifo_wr_ptr_reg == (out_fifo_rd_ptr_reg ^ {1'b1, {OUTPUT_FIFO_ADDR_WIDTH{1'b0}}});
    wire				      out_fifo_empty = out_fifo_wr_ptr_reg == out_fifo_rd_ptr_reg;
@@ -903,7 +908,7 @@ module axi_dma_wr #
    (* ram_style = "distributed", ramstyle = "no_rw_check, mlab" *)
    reg				      out_fifo_wlast[2**OUTPUT_FIFO_ADDR_WIDTH-1:0];
 
-   assign m_axi_wready_int = !out_fifo_half_full_reg;
+   assign m_axi_wready_int = !out_fifo_almost_full_reg;
 
    assign m_axi_wdata  = m_axi_wdata_reg;
    assign m_axi_wstrb  = m_axi_wstrb_reg;
@@ -913,7 +918,7 @@ module axi_dma_wr #
    always @(posedge clk) begin
       m_axi_wvalid_reg <= m_axi_wvalid_reg && !m_axi_wready;
 
-      out_fifo_half_full_reg <= $unsigned(out_fifo_wr_ptr_reg - out_fifo_rd_ptr_reg) >= 2**(OUTPUT_FIFO_ADDR_WIDTH-1);
+      out_fifo_almost_full_reg <= $unsigned(out_fifo_wr_ptr_reg - out_fifo_rd_ptr_reg) >= 2**OUTPUT_FIFO_ADDR_WIDTH - OUTPUT_FIFO_RESERVE;
 
       if (!out_fifo_full && m_axi_wvalid_int) begin
          out_fifo_wdata[out_fifo_wr_ptr_reg[OUTPUT_FIFO_ADDR_WIDTH-1:0]] <= m_axi_wdata_int;

@@ -245,7 +245,7 @@ module tb_dma_equiv;
    // ---------------------------------------------------------------------------
    rd_out_t rd_a_m, rd_b_m;
    wr_out_t wr_a_m, wr_b_m;
-   int max_fill_rd = 0, max_fill_wr = 0, fill;
+   int max_fill_rd = 0, max_fill_wr = 0, fill, overflows = 0;
 
    always @(negedge clk) if (!rst) begin
       // data only counts with valid: mask it otherwise
@@ -266,10 +266,18 @@ module tb_dma_equiv;
       // statistics: data beats and how full the FIFOs got
       if (rd_a.tvalid && rd_tready) rd_beats++;
       if (wr_a.wvalid && wr_wready) wr_beats++;
-      fill = 6'(rd_orig.out_fifo_wr_ptr_reg - rd_orig.out_fifo_rd_ptr_reg);
+      // (pointers have one bit more than the FIFO address: wrap-around)
+      fill = 32'(rd_orig.out_fifo_wr_ptr_reg - rd_orig.out_fifo_rd_ptr_reg) % (2 * 2**rd_orig.OUTPUT_FIFO_ADDR_WIDTH);
       if (fill > max_fill_rd) max_fill_rd = fill;
-      fill = 6'(wr_orig.out_fifo_wr_ptr_reg - wr_orig.out_fifo_rd_ptr_reg);
+      fill = 32'(wr_orig.out_fifo_wr_ptr_reg - wr_orig.out_fifo_rd_ptr_reg) % (2 * 2**wr_orig.OUTPUT_FIFO_ADDR_WIDTH);
       if (fill > max_fill_wr) max_fill_wr = fill;
+
+      // data lost: a new entry arrives while the FIFO is full (must never happen)
+      if ((rd_orig.out_fifo_full && rd_orig.m_axis_read_data_tvalid_int) ||
+          (wr_orig.out_fifo_full && wr_orig.m_axi_wvalid_int)) begin
+         overflows++;
+         if (overflows <= 10) $display("OVERFLOW: FIFO full and new data, cycle %0d", cyc);
+      end
    end
 
    initial begin
@@ -277,10 +285,10 @@ module tb_dma_equiv;
       wait (cyc == cycles);
       @(negedge clk);
       $display("cycles %0d", cycles);
-      $display("read DMA:  %0d data beats, FIFO max. %0d entries", rd_beats, max_fill_rd);
-      $display("write DMA: %0d data beats, FIFO max. %0d entries", wr_beats, max_fill_wr);
-      if (errors == 0) $display("PASS: original and ASIC DMAs behave identically");
-      else             $display("FAIL: %0d mismatching cycles", errors);
+      $display("read DMA:  %0d data beats, FIFO max. %0d of %0d entries", rd_beats, max_fill_rd, 2**rd_orig.OUTPUT_FIFO_ADDR_WIDTH);
+      $display("write DMA: %0d data beats, FIFO max. %0d of %0d entries", wr_beats, max_fill_wr, 2**wr_orig.OUTPUT_FIFO_ADDR_WIDTH);
+      if (errors == 0 && overflows == 0) $display("PASS: original and ASIC DMAs behave identically, no FIFO overflow");
+      else $display("FAIL: %0d mismatching cycles, %0d FIFO overflows", errors, overflows);
       $finish;
    end
 
