@@ -21,7 +21,8 @@ module tb_bnn_core #(
    parameter int unsigned R        = 16,
    parameter int unsigned PC_PIPE  = 2,
    parameter int unsigned JOBS     = 50,
-   parameter int unsigned MAXC     = 6,
+   parameter int unsigned MAXC     = 6,     // OS: also limited by BETA_MAX
+   parameter int unsigned BETA_MAX = 1024,
    parameter int unsigned MAXG     = 4,
    parameter int unsigned MAXD     = 8,
    parameter int unsigned P_VALID  = 80,
@@ -38,7 +39,7 @@ module tb_bnn_core #(
    logic [63:0] m_data;  logic m_valid, m_ready, m_last;
    logic        busy, done;
 
-   bnn_core #(.M(M), .N(N), .DATAFLOW(DATAFLOW), .R(R), .PC_PIPE(PC_PIPE)) dut (
+   bnn_core #(.M(M), .N(N), .DATAFLOW(DATAFLOW), .R(R), .PC_PIPE(PC_PIPE), .BETA_MAX(BETA_MAX)) dut (
       .clk_i (clk), .rst_ni (rst_n),
       .cfg_chunks_i (cfg_c), .cfg_groups_i (cfg_g), .cfg_cols_i (cfg_d),
       .s_data_i (s_data), .s_valid_i (s_valid), .s_ready_o (s_ready),
@@ -66,11 +67,15 @@ module tb_bnn_core #(
       return v;
    endfunction
 
-   function automatic chunk_t thr_chunk(int v);
-      chunk_t c = '0;
-      c[15:0] = 16'(v);
-      return c;
-   endfunction
+   // thresholds of neurons a0 .. a0+M-1, N/16 per chunk
+   task automatic push_thr(int a0);
+      for (int k = 0; k < (M * 16 + N - 1) / N; k++) begin
+         chunk_t c = '0;
+         for (int j = 0; j < N / 16; j++)
+           if (k * (N / 16) + j < M) c[j*16 +: 16] = 16'(t[a0 + k * (N / 16) + j]);
+         chunks.push_back(c);
+      end
+   endtask
 
    function automatic bit golden(int a, int d, int C);
       int cnt = 0;
@@ -92,18 +97,18 @@ module tb_bnn_core #(
       end
       chunks.delete();  exp_bits.delete();  words.delete();
       if (!WS) begin
-         for (int d = 0; d < D; d++)
-           for (int g = 0; g < G; g++) begin
-              for (int i = 0; i < M; i++) chunks.push_back(thr_chunk(t[g*M+i]));
-              for (int c = 0; c < C; c++) begin
-                 chunks.push_back(x[d][c]);
+         for (int d = 0; d < D; d++) begin
+            for (int c = 0; c < C; c++) chunks.push_back(x[d][c]);
+            for (int g = 0; g < G; g++) begin
+               push_thr(g*M);
+               for (int c = 0; c < C; c++)
                  for (int i = 0; i < M; i++) chunks.push_back(w[g*M+i][c]);
-              end
-              for (int i = 0; i < M; i++) exp_bits.push_back(golden(g*M+i, d, C));
-           end
+               for (int i = 0; i < M; i++) exp_bits.push_back(golden(g*M+i, d, C));
+            end
+         end
       end else begin
          for (int g = 0; g < G; g++) begin
-            for (int i = 0; i < M; i++) chunks.push_back(thr_chunk(t[g*M+i]));
+            push_thr(g*M);
             for (int c = 0; c < C; c++) begin
                for (int i = 0; i < M; i++) chunks.push_back(w[g*M+i][c]);
                for (int d = 0; d < D; d++) chunks.push_back(x[d][c]);
@@ -164,7 +169,7 @@ module tb_bnn_core #(
       repeat (5) @(posedge clk);
       rst_n = 1;
       for (int job = 0; job < JOBS; job++) begin
-         C = 1 + $urandom % MAXC;
+         C = 1 + $urandom % ((WS || MAXC * N <= BETA_MAX) ? MAXC : BETA_MAX / N);
          G = 1 + $urandom % MAXG;
          D = 1 + $urandom % (WS ? ((MAXD < R) ? MAXD : R) : MAXD);
          if (job == 0) begin C = 1; G = 1; D = 1; end            // smallest job

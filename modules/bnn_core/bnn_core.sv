@@ -16,6 +16,7 @@
 //   N         XNOR gates per PE, N = 16, 32, 64, 128, ...
 //   DATAFLOW  0 = output stationary (OS), 1 = weight stationary (WS)
 //   R         WS only: accumulator registers per PE = max. columns per job
+//   BETA_MAX  OS only: input buffer, max. bits per neuron (C*N <= BETA_MAX)
 //   PC_PIPE   popcount pipeline: register after every PC_PIPE levels (0: none)
 //
 // Interfaces
@@ -25,9 +26,14 @@
 //   cfg_groups_i  G = alpha/M neuron groups
 //   cfg_cols_i    D = delta input columns (WS: D <= R)
 //
-// Input stream (chunks of N bits, thresholds in bits [15:0] of a chunk)
-//   OS: for d in D: for g in G:  T[M] ; for c in C: { X[d][c], W[g*M+0..M-1][c] }
-//   WS: for g in G:  T[M] ; for c in C: { W[g*M+0..M-1][c], X[0..D-1][c] }
+// Input stream (chunks of N bits; thresholds: N/16 per chunk, 16 bits each,
+// threshold j of a chunk in bits [16j+15:16j], TC = ceil(M*16/N) chunks)
+//   OS: for d in D: X[d][0..C-1] (into the input buffer, C*N <= BETA_MAX);
+//                   for g in G: T[g*M..] (TC chunks); for c in C: W[g*M+0..M-1][c]
+//   WS: for g in G: T[g*M..] (TC chunks); for c in C: W[g*M+0..M-1][c], X[0..D-1][c]
+//   The weight part is the same in both: per group TC threshold chunks, then
+//   for c: for i: W[g*M+i][c]. Stored once in memory, the "weight block" is
+//   read again for every column (OS); WS reads the inputs again per group.
 // Output stream (M bits per output step, neuron g*M+i in bit i of the step)
 //   OS: for d in D: for g in G: M bits      WS: for g in G: for d in D: M bits
 //   The last word of a job is padded with zeros and carries m_last_o.
@@ -47,6 +53,7 @@ module bnn_core #(
    parameter int unsigned DATAFLOW = 0,     // 0 = OS, 1 = WS
    parameter int unsigned R        = 64,    // WS: accumulators per PE
    parameter int unsigned PC_PIPE  = 2,
+   parameter int unsigned BETA_MAX = 1024,  // OS: input buffer, max. bits per neuron
    parameter int unsigned ACC_W    = 16     // signed accumulator width
 ) (
    input  logic        clk_i,
@@ -77,6 +84,10 @@ module bnn_core #(
    localparam int unsigned STEPS  = 64 / M;                // output steps per word
    localparam int unsigned SW     = (STEPS > 1) ? $clog2(STEPS) : 1;
    localparam int unsigned PC_LAT = (PC_PIPE == 0) ? 0 : $clog2(N) / PC_PIPE;
+   localparam int unsigned TPC    = N / ACC_W;                  // thresholds per chunk
+   localparam int unsigned TC     = (M + TPC - 1) / TPC;        // threshold chunks per group
+   localparam int unsigned XBC    = WS ? 1 : ((BETA_MAX + N - 1) / N); // OS input buffer chunks
+   localparam int unsigned XW     = (XBC > 1) ? $clog2(XBC) : 1;
 
    initial begin
       if (M == 0 || M > 64 || 64 % M != 0) $error("bnn_core: M must divide 64");
@@ -120,9 +131,10 @@ module bnn_core #(
    assign D = cfg_cols_i;
 
    // Operand registers
-   logic [N-1:0]       x_q;
-   logic [N-1:0]       w_q   [M];
-   logic [ACC_W-1:0]   thr_q [2][M];
+   logic [N-1:0]       x_q;                 // WS: current input chunk
+   logic [N-1:0]       xbuf_q [XBC];        // OS: input column buffer
+   logic [N-1:0]       w_q    [M];
+   logic [ACC_W-1:0]   thr_q  [2][M];
 
    // Threshold interlock: first steps in flight per bank
    logic [15:0]  inflight_q [2];
@@ -136,6 +148,7 @@ module bnn_core #(
    // Fire: one compute step for all M PEs, one cycle after its last operand
    logic          fire_q, f_first_q, f_last_q, f_final_q, f_bank_q;
    logic [AW-1:0] f_acc_q;
+   logic [XW-1:0] f_xc_q;                   // OS: chunk index in the input buffer
 
    // Decoded events of the chunk taken in this cycle
    logic trig, trig_first, trig_last;
@@ -159,9 +172,12 @@ module bnn_core #(
       end
    end
 
+   // Order of the chunks (k_q counts inside a phase)
+   //   OS: for d: INP x C (input buffer); for g: THR x TC; for c: WGT x M
+   //   WS: for g: THR x TC; for c: WGT x M, INP x D
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
-         phase_q <= PH_THR;
+         phase_q <= WS ? PH_THR : PH_INP;
          k_q     <= '0;
          c_q     <= '0;
          g_q     <= '0;
@@ -171,17 +187,23 @@ module bnn_core #(
          unique case (phase_q)
            PH_THR: begin
               if (k_q == 0) bank_q <= !bank_q;          // new group: other bank
-              if (k_q == M - 1) begin
+              if (k_q == TC - 1) begin
                  k_q     <= '0;
-                 phase_q <= WS ? PH_WGT : PH_INP;
+                 c_q     <= '0;
+                 phase_q <= PH_WGT;
               end else begin
                  k_q <= k_q + 1'b1;
               end
            end
            PH_INP: begin
               if (!WS) begin
-                 phase_q <= PH_WGT;                      // OS: then M weights
-                 k_q     <= '0;
+                 if (k_q != C - 1) begin
+                    k_q <= k_q + 1'b1;                   // OS: fill the buffer
+                 end else begin
+                    k_q     <= '0;
+                    g_q     <= '0;
+                    phase_q <= PH_THR;                   // then the groups
+                 end
               end else if (k_q != D - 1) begin
                  k_q <= k_q + 1'b1;                      // WS: next column
               end else begin
@@ -204,16 +226,16 @@ module bnn_core #(
                  if (WS) begin
                     phase_q <= PH_INP;                   // WS: then D inputs
                  end else if (c_q != C - 1) begin
-                    c_q     <= c_q + 1'b1;               // OS: next chunk
-                    phase_q <= PH_INP;
+                    c_q <= c_q + 1'b1;                   // OS: next chunk
                  end else begin
-                    c_q     <= '0;                       // OS: next group
-                    phase_q <= PH_THR;
+                    c_q <= '0;
                     if (g_q != G - 1) begin
-                       g_q <= g_q + 1'b1;
+                       g_q     <= g_q + 1'b1;            // OS: next group
+                       phase_q <= PH_THR;
                     end else begin
-                       g_q <= '0;
-                       d_q <= (d_q == D - 1) ? '0 : d_q + 1'b1;
+                       g_q     <= '0;                    // OS: next column
+                       d_q     <= (d_q == D - 1) ? '0 : d_q + 1'b1;
+                       phase_q <= PH_INP;
                     end
                  end
               end
@@ -226,10 +248,15 @@ module bnn_core #(
    // Operand registers
    always_ff @(posedge clk_i) begin
       if (take) begin
-         if (phase_q == PH_INP) x_q <= ch_data;
+         if (phase_q == PH_INP && WS)  x_q <= ch_data;
+         if (phase_q == PH_INP && !WS) xbuf_q[k_q[XW-1:0]] <= ch_data;
          if (phase_q == PH_WGT) w_q[k_q[MW-1:0]] <= ch_data;
-         // first threshold of a group goes to the other bank (bank_q toggles)
-         if (phase_q == PH_THR) thr_q[(k_q == 0) ? !bank_q : bank_q][k_q[MW-1:0]] <= ch_data[ACC_W-1:0];
+         // TPC thresholds per chunk; the first chunk of a group goes to the
+         // other bank (bank_q toggles with it)
+         if (phase_q == PH_THR)
+           for (int j = 0; j < TPC; j++)
+             if (k_q * TPC + j < M)
+               thr_q[(k_q == 0) ? !bank_q : bank_q][k_q * TPC + j] <= ch_data[j*ACC_W +: ACC_W];
       end
    end
 
@@ -242,6 +269,7 @@ module bnn_core #(
          f_final_q <= 1'b0;
          f_bank_q  <= 1'b0;
          f_acc_q   <= '0;
+         f_xc_q    <= '0;
       end else if (en) begin
          fire_q    <= trig;
          f_first_q <= trig_first;
@@ -249,6 +277,7 @@ module bnn_core #(
          f_final_q <= trig_final;
          f_bank_q  <= bank_q;
          f_acc_q   <= trig_acc;
+         f_xc_q    <= c_q[XW-1:0];
       end
    end
 
@@ -256,12 +285,14 @@ module bnn_core #(
    // PE ARRAY: XNOR + popcount (pipelined)
    // =========================================================================
    logic [CW-1:0] popc [M];
+   logic [N-1:0]  x_op;
+   assign x_op = WS ? x_q : xbuf_q[f_xc_q];
 
    for (genvar i = 0; i < M; i++) begin : g_pe
       bnn_popcount #(.N(N), .PIPE(PC_PIPE)) i_popcount (
          .clk_i,
          .en_i    (en),
-         .bits_i  (~(w_q[i] ^ x_q)),
+         .bits_i  (~(w_q[i] ^ x_op)),
          .count_o (popc[i])
       );
    end
@@ -394,6 +425,9 @@ module bnn_core #(
    // configuration is non-zero while a job runs
    a_cfg: assert property (@(posedge clk_i) disable iff (!rst_ni)
       take |-> C != 0 && G != 0 && D != 0);
+   // OS: one input column fits into the input buffer
+   a_os_beta: assert property (@(posedge clk_i) disable iff (!rst_ni)
+      !WS && take |-> C <= XBC);
 `endif
 
 endmodule
