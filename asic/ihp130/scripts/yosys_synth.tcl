@@ -24,6 +24,8 @@ set top        [env_or TOP       soc]
 set build_dir  [env_or BUILD_DIR "$flow_dir/build"]
 set pdk_root   [env_or PDK_ROOT  /opt/pdks]
 set clk_ps     [env_or CLK_PERIOD_PS 7000]
+# top-level parameters of soc, e.g. "BnnM=8 BnnN=64 BnnDataflow=1" (default: none)
+set synth_params [env_or SYNTH_PARAMS ""]
 
 # IHP SG13G2 standard cells, typical corner (1.20 V, 25 C)
 set lib "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib"
@@ -85,7 +87,10 @@ puts "========================================================"
 
 yosys read_liberty -lib $lib
 foreach f $sram_libs { yosys read_liberty -lib $f }
-yosys read_slang -F $filelist -D SYNTHESIS --top $top
+set param_opts ""
+foreach p $synth_params { append param_opts " -G $p" }
+if {$param_opts ne ""} { puts "Top-level parameters:$param_opts" }
+yosys read_slang -F $filelist -D SYNTHESIS --top $top {*}$param_opts
 yosys hierarchy -check -top $top
 
 yosys tee -o "$report_dir/01_read_stat.rpt" stat
