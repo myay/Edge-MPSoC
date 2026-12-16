@@ -14,6 +14,11 @@ module soc_tb;
 
    logic [63:0]	read_data; // Variable to store the result
 
+   // Handshakes on the SPI slave's crossbar port, counted by the monitor
+   // below; declared here because the test uses them before the monitor
+   int spi_aw_count = 0;
+   int spi_ar_count = 0;
+
    initial begin
       $dumpfile("dump.fst");
       $dumpvars(0, soc_tb); // Make sure this matches your TB module name
@@ -356,8 +361,7 @@ module soc_tb;
    // =========================================================================
    // MONITOR: count handshakes on the SPI slave's crossbar port (slave port 4)
    // =========================================================================
-   int spi_aw_count = 0;
-   int spi_ar_count = 0;
+   // (counters spi_aw_count / spi_ar_count are declared at the top)
    always @(posedge clk) begin
       if (i_soc.slv_reqs[4].aw_valid && i_soc.slv_resps[4].aw_ready) spi_aw_count++;
       if (i_soc.slv_reqs[4].ar_valid && i_soc.slv_resps[4].ar_ready) spi_ar_count++;
