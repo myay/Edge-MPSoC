@@ -65,6 +65,27 @@ addrmap npu_wrapper_regs {
         field { hw=w; sw=r; desc = "a job is running"; } busy[0:0];
         field { hw=w; sw=r; desc = "completed jobs since reset (wraps)"; } jobs[31:16];
     } REG_BNN_STATUS @0x24;
+
+    // BNN layer job with descriptor generator (modules/bnn_core/bnn_desc_gen.sv)
+    reg {
+        name = "BNN Weight Block Address";
+        field { hw=r; sw=rw; } value[32];
+    } REG_BNN_WADDR @0x28;
+
+    reg {
+        name = "BNN Input Address";
+        field { hw=r; sw=rw; } value[32];
+    } REG_BNN_XADDR @0x2C;
+
+    reg {
+        name = "BNN Control";
+        field {
+            hw=r; sw=w;
+            singlepulse;
+            reset = 1'b0;
+            desc = "start a layer job: the read DMA descriptors come from the generator";
+        } start[1];
+    } REG_BNN_CTRL @0x30;
 };
 
 // peakrdl regblock npu_wrapper_regs.rdl --cpuif axi4-lite -o ./peakrdl/

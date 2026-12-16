@@ -110,6 +110,22 @@ module npu_wrapper #(
 
    logic	desc_valid_q;
    logic	rdma_desc_ready;
+   logic	cpu_desc_ready;
+
+   // Read-DMA descriptor: from the CPU registers or from the BNN descriptor
+   // generator (a BNN layer job); the generator has priority
+   logic [31:0]	gen_desc_addr;
+   logic [19:0]	gen_desc_len;
+   logic	gen_desc_valid;
+   logic	gen_busy;
+   logic [31:0]	rd_desc_addr;
+   logic [19:0]	rd_desc_len;
+   logic	rd_desc_valid;
+
+   assign rd_desc_valid  = gen_desc_valid || desc_valid_q;
+   assign rd_desc_addr   = gen_desc_valid ? gen_desc_addr : desc_addr_q;
+   assign rd_desc_len    = gen_desc_valid ? gen_desc_len  : desc_len_q;
+   assign cpu_desc_ready = rdma_desc_ready && !gen_desc_valid;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -135,7 +151,7 @@ module npu_wrapper #(
 `endif
          end
 
-         if (desc_valid_q && rdma_desc_ready) begin
+         if (desc_valid_q && cpu_desc_ready) begin
 
             desc_valid_q <= 1'b0;
 
@@ -276,6 +292,27 @@ module npu_wrapper #(
                                .done_o       ( bnn_done       )
                                );
       assign npu_out_keep = 8'hFF;
+
+      // read-DMA descriptors of a layer job (data stored once, read per dataflow)
+      bnn_desc_gen #(
+                     .M        ( BnnM        ),
+                     .N        ( BnnN        ),
+                     .DATAFLOW ( BnnDataflow )
+                     ) i_bnn_desc_gen (
+                                       .clk_i        ( clk_i  ),
+                                       .rst_ni       ( rst_ni ),
+                                       .start_i      ( regs_hwif_out.REG_BNN_CTRL.start.value  ),
+                                       .cfg_chunks_i ( regs_hwif_out.REG_BNN_CHUNKS.value.value ),
+                                       .cfg_groups_i ( regs_hwif_out.REG_BNN_GROUPS.value.value ),
+                                       .cfg_cols_i   ( regs_hwif_out.REG_BNN_COLS.value.value   ),
+                                       .w_addr_i     ( regs_hwif_out.REG_BNN_WADDR.value.value  ),
+                                       .x_addr_i     ( regs_hwif_out.REG_BNN_XADDR.value.value  ),
+                                       .desc_addr_o  ( gen_desc_addr  ),
+                                       .desc_len_o   ( gen_desc_len   ),
+                                       .desc_valid_o ( gen_desc_valid ),
+                                       .desc_ready_i ( rdma_desc_ready ),
+                                       .busy_o       ( gen_busy       )
+                                       );
    end else begin : g_stub
       // placeholder: +1 on each 32-bit word, valid/ready/keep/last pass through
       assign npu_out_data   = { npu_core_data[63:32] + 32'd1,
@@ -286,6 +323,10 @@ module npu_wrapper #(
       assign npu_core_ready = npu_out_ready;
       assign bnn_busy       = 1'b0;
       assign bnn_done       = 1'b0;
+      assign gen_desc_addr  = '0;
+      assign gen_desc_len   = '0;
+      assign gen_desc_valid = 1'b0;
+      assign gen_busy       = 1'b0;
    end
 
    // job counter and status for software (REG_BNN_STATUS)
@@ -294,7 +335,7 @@ module npu_wrapper #(
       else if (bnn_done) bnn_jobs_q <= bnn_jobs_q + 1'b1;
    end
 
-   assign regs_hwif_in.REG_BNN_STATUS.busy.next = bnn_busy;
+   assign regs_hwif_in.REG_BNN_STATUS.busy.next = bnn_busy || gen_busy;
    assign regs_hwif_in.REG_BNN_STATUS.jobs.next = bnn_jobs_q;
 
    // =========================================================================
@@ -330,13 +371,13 @@ module npu_wrapper #(
                                 .clk                           ( clk_i   ),
                                 .rst                           ( !rst_ni ),
 
-                                .s_axis_read_desc_addr         ( desc_addr_q     ),
-                                .s_axis_read_desc_len          ( desc_len_q      ),
+                                .s_axis_read_desc_addr         ( rd_desc_addr    ),
+                                .s_axis_read_desc_len          ( rd_desc_len     ),
                                 .s_axis_read_desc_tag          ( 8'h02           ),
                                 .s_axis_read_desc_id           ( 8'h02           ),
                                 .s_axis_read_desc_dest         ( 8'h00           ),
                                 .s_axis_read_desc_user         ( 1'b0            ),
-                                .s_axis_read_desc_valid        ( desc_valid_q    ),
+                                .s_axis_read_desc_valid        ( rd_desc_valid   ),
                                 .s_axis_read_desc_ready        ( rdma_desc_ready ),
 
                                 .m_axis_read_desc_status_tag   ( debug_rdma_status_tag   ),

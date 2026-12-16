@@ -16,6 +16,7 @@ out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]
 |---|---|
 | `bnn_core.sv` | sequencer (OS or WS), operand registers, `M` PEs, accumulators, binarization, output packer |
 | `bnn_popcount.sv` | popcount as a balanced adder tree, register after every `PC_PIPE` levels |
+| `bnn_desc_gen.sv` | read-DMA descriptor generator for a layer job (memory layout below) |
 | `bnn_gearbox.sv` | 64-bit stream words to `N`-bit chunks (`N` < 64: several chunks per word, `N` > 64: several words per chunk) |
 | `tb/tb_bnn_core.sv` | self-checking unit test (golden model, random layers, random gaps and back-pressure) |
 | `tb/run_tb.sh` | unit test over a grid of configurations |
@@ -29,19 +30,28 @@ out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]
 | `DATAFLOW` | 0 = output stationary (OS), 1 = weight stationary (WS) | 0, 1 |
 | `R` | WS: accumulators per PE = max. input columns per job | e.g. 64 |
 | `PC_PIPE` | popcount pipeline: register after every `PC_PIPE` adder levels | 0 (none), 1, 2, ... |
+| `BETA_MAX` | OS: input buffer, max. bits per neuron | e.g. 1024 |
 
 In the SoC they are set in `modules/npu_wrapper/npu_wrapper.sv` (`BnnM`, `BnnN`, `BnnDataflow`, `BnnR`, `BnnPcPipe`; `NpuCore = "STUB"` selects the old +1 placeholder).
 
-## Stream format
+## Data in memory and stream format
 
-The core has no weight memory: weights, inputs and thresholds come through the read DMA, in the order of the dataflow, as chunks of `N` bits (a threshold uses bits [15:0] of a chunk). `C` = chunks per neuron (`beta / N`), `G` = neuron groups (`alpha / M`), `D` = input columns.
+Weights, thresholds and inputs are stored **once** in the data SRAM. The descriptor generator `bnn_desc_gen.sv` (in the NPU wrapper) issues the read-DMA transfers in the order of the dataflow, so the re-reads of the dataflow become bus traffic, not memory. `C` = chunks of `N` bits per neuron (`beta / N`), `G` = neuron groups (`alpha / M`), `D` = input columns, `TC` = `ceil(16 * M / N)` threshold chunks per group (16-bit thresholds, `N / 16` per chunk).
 
-| Dataflow | Input stream | Output bits (M per step) |
-|---|---|---|
-| OS | for d in D: for g in G: `T[M]`, then for c in C: `X[d][c]`, `W[g*M+0..M-1][c]` | for d: for g: M bits |
-| WS | for g in G: `T[M]`, then for c in C: `W[g*M+0..M-1][c]`, `X[0..D-1][c]` | for g: for d: M bits |
+| | Layout in memory |
+|---|---|
+| Weight block (both dataflows) | for g: `TC` threshold chunks, then for c: for i: `W[g*M+i][c]` |
+| Inputs, OS | for d: for c: `X[d][c]` (column by column) |
+| Inputs, WS | for c: for d: `X[d][c]` (chunk-major) |
 
-- OS sends the weights again for every input column, WS sends the inputs again for every neuron group: the memory traffic of the DAEBI analysis (weight writes OS vs. WS) appears directly on the SoC bus. Example (`M` = 8, `N` = 64, `C` = 2, `G` = 2, `D` = 3): OS 156 stream words, WS 60.
+| Dataflow | Read transfers (descriptor generator) | Stream into the core | Output bits (M per step) |
+|---|---|---|---|
+| OS | for d: input column d, then the whole weight block | for d: `X[d][0..C-1]` (input buffer); for g: thresholds, for c: `W[g*M+0..M-1][c]` | for d: for g: M bits |
+| WS | for g: for c: weights of group g for chunk c (with the thresholds before c = 0), then chunk c of all inputs | for g: thresholds, for c: `W[g*M+0..M-1][c]`, `X[0..D-1][c]` | for g: for d: M bits |
+
+- OS reads the weight block once per input column, WS reads the inputs once per neuron group: the weight writes of the DAEBI analysis (OS vs. WS) appear on the SoC bus.
+- OS keeps one input column in the core (`BETA_MAX` bits, `C * N <= BETA_MAX`), as the input broadcast of DAEBI.
+- With the generator all transfers must be whole 64-bit words (`N >= 64`). Without the generator (CPU programs one read transfer) any `N` from 16 works, with the stream already in this order in memory.
 - Output bits are packed into 64-bit words, LSB first; the last word of a job is padded with zeros and carries `last`.
 - The threshold initializes the accumulator (`acc = popcount - T` on the first chunk), so the binarization is just `acc > 0`. Two threshold banks (alternating per group) let the next group load while the previous one is still in the pipeline; an interlock stalls only if a bank is still in use.
 
@@ -53,8 +63,11 @@ The core has no weight memory: weights, inputs and thresholds come through the r
 | `0x1C` | `REG_BNN_GROUPS` | `G` |
 | `0x20` | `REG_BNN_COLS` | `D` (WS: at most `R`) |
 | `0x24` | `REG_BNN_STATUS` | bit 0 busy, bits [31:16] completed jobs |
+| `0x28` | `REG_BNN_WADDR` | address of the weight block |
+| `0x2C` | `REG_BNN_XADDR` | address of the inputs |
+| `0x30` | `REG_BNN_CTRL` | bit 0: start a layer job |
 
-A job: write the stream into the data SRAM, set `C`, `G`, `D`, start the write DMA (result address, length in bytes), then the read DMA (stream address, length in bytes), wait until the job counter increases. Example: the BNN test in `modules/soc_top/soc_tb.sv`.
+A job: weight block and inputs in the data SRAM; set `C`, `G`, `D` and the two addresses; start the write DMA (result address, length in bytes); write `REG_BNN_CTRL.start`; wait until the job counter increases. Example: the BNN test in `modules/soc_top/soc_tb.sv`.
 
 ## Tests
 
