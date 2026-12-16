@@ -19,9 +19,18 @@
 # M5.k: at most 60 % for the whole chip). So:
 #   distance  Metal1 1.5, Metal2 0.42, Metal3 0.42, Metal4 1.0, Metal5 2.0 um
 #             (0.42 um is the minimum of the rules M2Fil.b ... M5Fil.b)
-#   Metal2/3: the small 1 x 1 um squares are placed with "auto_origin": the
+#   Metal3:   the small 1 x 1 um squares are placed with "auto_origin": the
 #             fill grid is aligned to every gap separately, so more squares
 #             fit between the wires
+#   Metal2:   rectangles instead of the small squares. Between the vertical
+#             Metal2 wires of the core the free space consists of narrow
+#             channels (1-2 um). A grid of 1 um squares rarely lines up with
+#             them (centre window of the chip: 7.5 % fill, 22.6 % in total,
+#             DRC M2Fil.h needs 25 %). So the space that the large squares
+#             leave free is cut into rectangles: at least 1 um wide, at most
+#             5 x 5 um, 0.42 um from wires, from the squares and from each
+#             other (rules M2Fil.a1, a2, b, c); rectangles that would break a
+#             rule are dropped. Centre window: 18.4 % fill, 33.5 % in total.
 # The fill rules themselves (shapes, distance to wires) are the PDK's.
 # =============================================================================
 
@@ -38,7 +47,27 @@ for name in ("pdk_dir", "output_file"):
 
 macros = os.path.join(pdk_dir, "libs.tech", "klayout", "tech", "macros")
 DISTANCES = {1: 1.5, 2: 0.42, 3: 0.42, 4: 1.0, 5: 2.0}
-AUTO_ORIGIN = (2, 3)
+AUTO_ORIGIN = (3,)
+RECTANGLES = (2,)
+
+# Rectangle fill (KLayout DRC script, {n} = metal layer): M{n}Fil is the
+# area allowed for fill, M{n}Fil_left what the large squares left free.
+RECT_FILL = """
+rect_free = M{n}Fil - (M{n}Fil - M{n}Fil_left).sized(0.42, 0.42, "square_limit")
+rect_cuts = polygon_layer
+rect_bb = M{n}Fil.data.bbox
+rect_x0 = rect_bb.left * dbu; rect_x1 = rect_bb.right * dbu
+rect_y0 = rect_bb.bottom * dbu; rect_y1 = rect_bb.top * dbu
+rect_x = rect_x0; while rect_x < rect_x1; rect_cuts.insert(box(rect_x, rect_y0, rect_x + 0.42, rect_y1)); rect_x += 5.42; end
+rect_y = rect_y0; while rect_y < rect_y1; rect_cuts.insert(box(rect_x0, rect_y, rect_x1, rect_y + 0.42)); rect_y += 5.42; end
+rect_fill = rect_free.sized(-0.5, -0.5, "square_limit").sized(0.5, 0.5, "square_limit") - rect_cuts
+rect_fill = rect_fill.sized(-0.5, -0.5, "square_limit").sized(0.5, 0.5, "square_limit")
+rect_bad = rect_fill.width(1.0, euclidian).polygons | rect_fill.space(0.42, euclidian).polygons
+rect_fill = rect_fill.not_interacting(rect_bad)
+print("Metal{n} rectangles: #{{rect_fill.count}}, width/space errors: #{{rect_fill.width(1.0, euclidian).count + rect_fill.space(0.42, euclidian).count}}\\n")
+rect_fill.output({gds}, 22)
+"""
+GDS_LAYER = {1: 8, 2: 10, 3: 30, 4: 50, 5: 67}
 
 
 def macro_text(part):
@@ -52,20 +81,24 @@ def macro_text(part):
 
 
 def metal_text():
-    """Metal fill script with our distances and auto_origin."""
+    """Metal fill script with our distances, auto_origin and rectangles."""
     text = macro_text("Metal")
     for layer, dist in DISTANCES.items():
         text, n = re.subn(rf"'distance_m{layer}' => [0-9.]+",
                           f"'distance_m{layer}' => {dist}", text)
         if n != 1:
             raise RuntimeError(f"PDK fill script changed: distance_m{layer} not found")
-    for layer in AUTO_ORIGIN:
+    for layer in AUTO_ORIGIN + RECTANGLES:
         call = (f"M{layer}Fil_left.fill(pattern_m{layer}_s, "
                 f"hstep(width_m{layer}_s + distance_m{layer}_s), "
                 f"vstep(height_m{layer}_s + distance_m{layer}_s))")
         if call not in text:
             raise RuntimeError(f"PDK fill script changed: Metal{layer} fill call not found")
-        text = text.replace(call, call[:-1] + ", auto_origin)")
+        if layer in RECTANGLES:
+            new = RECT_FILL.format(n=layer, gds=GDS_LAYER[layer])
+        else:
+            new = call[:-1] + ", auto_origin)"
+        text = text.replace(call, new)
     return text
 
 
