@@ -17,8 +17,10 @@
 # Clocks
 # -----------------------------------------------------------------------------
 
-# System clock, 100 MHz
-create_clock -name sys_clk  -period 10.000 [get_ports clk_i]
+# System clock, 7 ns = 143 MHz (typical corner). The design closes at about
+# 150 MHz typical; the target leaves a small margin. (Before the crossbar
+# register stage the target was 10 ns = 100 MHz.)
+create_clock -name sys_clk  -period 7.000 [get_ports clk_i]
 
 # SPI clock from the external SPI master, 25 MHz (the FPGA test board uses
 # 50 MHz). On the chip, the output pads alone need about 2.8 ns (typical) to

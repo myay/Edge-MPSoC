@@ -69,7 +69,7 @@
 #   TOP        top-level module          (default: soc)
 #   BUILD_DIR  output directory          (default: <this dir>/build)
 #   PDK_ROOT   PDK install directory     (default: /opt/pdks)
-#   CLK_PERIOD_PS  target clock period   (default: 10000 = 100 MHz)
+#   CLK_PERIOD_PS  target clock period   (default: 7000 = 143 MHz)
 #                  (synthesis only; STA takes the clocks from constraints/soc.sdc)
 #   STA_CORNERS    corners for STA       (default: "typ slow")
 #   PADS           1: whole chip with I/O pad ring, top chip_top
@@ -91,7 +91,7 @@ export SCRIPT_DIR REPO_ROOT
 export TOP="${TOP:-soc}"
 export BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build}"
 export PDK_ROOT="${PDK_ROOT:-/opt/pdks}"
-export CLK_PERIOD_PS="${CLK_PERIOD_PS:-10000}"
+export CLK_PERIOD_PS="${CLK_PERIOD_PS:-7000}"
 YOSYS="${YOSYS:-yosys}"
 STA="${STA:-sta}"
 OPENROAD="${OPENROAD:-openroad}"

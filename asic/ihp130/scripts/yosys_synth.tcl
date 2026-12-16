@@ -23,7 +23,7 @@ set repo_root  [env_or REPO_ROOT [file normalize "$flow_dir/../.."]]
 set top        [env_or TOP       soc]
 set build_dir  [env_or BUILD_DIR "$flow_dir/build"]
 set pdk_root   [env_or PDK_ROOT  /opt/pdks]
-set clk_ps     [env_or CLK_PERIOD_PS 10000]
+set clk_ps     [env_or CLK_PERIOD_PS 7000]
 
 # IHP SG13G2 standard cells, typical corner (1.20 V, 25 C)
 set lib "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib"
