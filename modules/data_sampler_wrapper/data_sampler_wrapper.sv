@@ -121,13 +121,17 @@ module data_sampler #(
    logic [7:0]	sampler_axis_keep;
    logic	sampler_axis_last;
 
-   logic [63:0]	dummy_data_q;
+   // Dummy data counter: restarts at 2 for every transfer and counts at most
+   // 2^17 - 1 beats (desc_len_q[19:3]), so it never exceeds 2^18. 18 bits give
+   // the same 64-bit data (zero-extended) with a much shorter carry chain.
+   localparam int unsigned DummyW = 18;
+   logic [DummyW-1:0]	dummy_data_q;
    logic [19:0]	beats_remaining_q;
    logic	is_streaming_q;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
-         dummy_data_q      <= 64'd2;
+         dummy_data_q      <= DummyW'(2);
          beats_remaining_q <= '0;
          is_streaming_q    <= 1'b0;
       end else begin
@@ -137,7 +141,7 @@ module data_sampler #(
                is_streaming_q    <= 1'b1;
                // Convert bytes to 64-bit (8 byte) beats
                beats_remaining_q <= desc_len_q[19:3]; 
-               dummy_data_q      <= 64'd2; // Reset counter back to 2
+               dummy_data_q      <= DummyW'(2); // Reset counter back to 2
             end
          end
          // 2. Active streaming phase
@@ -156,7 +160,7 @@ module data_sampler #(
       end
    end
 
-   assign sampler_axis_data  = dummy_data_q;
+   assign sampler_axis_data  = 64'(dummy_data_q);
    assign sampler_axis_keep  = 8'hFF;
    assign sampler_axis_valid = is_streaming_q;
    assign sampler_axis_last  = (beats_remaining_q == 20'd1) && is_streaming_q;
