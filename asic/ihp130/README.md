@@ -298,17 +298,17 @@ Every array in the RTL (`reg [W-1:0] mem [D-1:0]`) becomes a memory. Synthesis b
 |---|---|---|---|---|
 | Executable SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
 | Data SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
-| NPU write DMA FIFO, data (`out_fifo_wdata`) | 32 × 64 | 2,048 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
-| NPU read DMA FIFO, data (`out_fifo_tdata`) | 32 × 64 | 2,048 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
-| Data sampler write DMA FIFO, data (`out_fifo_wdata`) | 32 × 64 | 2,048 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
+| NPU write DMA FIFO, data (`out_fifo_wdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
+| NPU read DMA FIFO, data (`out_fifo_tdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
+| Data sampler write DMA FIFO, data (`out_fifo_wdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
 | PicoRV32 register file (`cpuregs`) | 32 × 32 | 1,024 | 2 reads + 1 write | flip-flops (see below) |
-| DMA FIFO byte enables (`out_fifo_wstrb`, `out_fifo_tkeep`), 3× | 32 × 8 | 256 each | 1 read + 1 write | flip-flops |
+| DMA FIFO byte enables (`out_fifo_wstrb`, `out_fifo_tkeep`), 3× | 64 × 8 | 512 each | 1 read + 1 write | flip-flops |
 | AXI-Lite response buffers, data (`axil_resp_buffer_rdata`), 2× | 2 × 32 | 64 each | 1 read + 3 writes | flip-flops |
-| DMA FIFO last flags (`out_fifo_wlast`, `out_fifo_tlast`, `status_fifo_last`), 4× | 32 × 1 | 32 each | 1–2 reads + 1 write | flip-flops |
+| DMA FIFO last flags (`out_fifo_wlast`, `out_fifo_tlast`, `status_fifo_last`), 4× | 64 × 1 (`status_fifo_last`: 32 × 1) | 64 each (32) | 1–2 reads + 1 write | flip-flops |
 | AXI-Lite response flags (`axil_resp_buffer_is_wr`, `_err`), 4× | 2 × 1 | 2 each | 1 read + 4 writes | flip-flops |
 
 Notes:
-- **FIFOs:** a FIFO reads and writes in the same cycle, so it needs a two-port macro (`2P`). The IHP 2P macros have at least 64 rows, so half of each macro is unused (the FIFO has 32 entries). Only the 64-bit data part goes into macros; byte enables (256 bits) and last flags (32 bits) of the same FIFO stay flip-flops. In a version with the FIFOs as flip-flops, these flip-flops used about 31 % of the chip power (38 mW of 122 mW, typical corner, after CTS), because every flip-flop is clocked in every cycle, while a macro only uses power on an access.
+- **FIFOs:** a FIFO reads and writes in the same cycle, so it needs a two-port macro (`2P`). The IHP 2P macros have at least 64 rows; the FIFOs have 64 entries, so all rows are used (until the [FIFO depth change](#fifo-depth-64) 32 entries, half of each macro unused). Only the 64-bit data part goes into macros; byte enables (512 bits) and last flags (64 bits) of the same FIFO stay flip-flops. In a version with the FIFOs as flip-flops, these flip-flops used about 31 % of the chip power (38 mW of 122 mW, typical corner, after CTS), because every flip-flop is clocked in every cycle, while a macro only uses power on an access.
 - **Register file:** 1024 bits, but it needs two reads per cycle. With macros this means two two-port macros with the same content (more area than the flip-flops), and the macro clock-to-output delay (about 3 ns) would be in the CPU's critical path. It stays flip-flops.
 - **How the FIFO macros get in:** see [DMA FIFO macros](#dma-fifo-macros) below.
 
@@ -327,7 +327,7 @@ Explicit instantiation instead of letting synthesis infer the macro: the macro i
 | write `mem[wr_ptr] <= data` when not full and valid | port A: `A_MEN = A_WEN = we`, `A_ADDR = {0, wr_ptr}` |
 | read `out_reg <= mem[rd_ptr]` when not empty and the output is free | port B: `B_MEN = B_REN = re`, `B_DOUT` = the output register |
 | `out_reg` holds its value between reads | `B_DOUT` holds its value between reads |
-| 32 entries | 64 words: upper half unused |
+| 64 entries | 64 words: all used |
 | – | `A_DLY`, `B_DLY` tied to 1 (IHP datasheet) |
 
 The FIFO never reads the entry it writes in the same cycle (read needs "not empty", write "not full"), so there is no read/write collision on the macro. Only difference: after reset the macro output is undefined until the first read (the RTL register starts at 0); the DMA uses it only together with `valid`.
@@ -335,7 +335,7 @@ The FIFO never reads the entry it writes in the same cycle (read needs "not empt
 Verification (Verilator, IHP macro model `RM_IHPSG13_2P_64x32_c2.v` with `-DFUNCTIONAL`):
 
 - **SoC testbench** (`modules/soc_top/soc_tb.sv`) with the ASIC DMA copies: every data beat at the outputs of all three DMAs (20 beats) identical to the original, same values and same cycles; NPU DMA check passes.
-- **Equivalence test** (`sim/tb_dma_equiv.sv`, in the repo): both original DMAs and both ASIC copies in one testbench, each pair with the same random inputs (descriptors, data, random back-pressure); all outputs are compared in every cycle (data only while valid). 0 mismatches with 20,000 and 200,000 cycles; the FIFOs fill up to 18 entries (the DMA stops accepting data at half full). A deliberately broken read enable is detected (77 mismatching cycles in 5,000), so the test does see errors.
+- **Equivalence test** (`sim/tb_dma_equiv.sv`, in the repo): both original DMAs and both ASIC copies in one testbench, each pair with the same random inputs (descriptors, data, random back-pressure); all outputs are compared in every cycle (data only while valid). 0 mismatches with 20,000 and 200,000 cycles. The test also reports how full the FIFOs get (62 of 64 entries) and checks that no data arrives while a FIFO is full (`OVERFLOW`, see [FIFO depth 64](#fifo-depth-64)). A deliberately broken read enable is detected (77 mismatching cycles in 5,000), so the test does see errors.
 
 Run the equivalence test (about 5 s with the default 20,000 cycles; needs `verilator` and `PDK_ROOT`):
 
@@ -917,6 +917,37 @@ Result (whole chip, complete run to sign-off, extracted parasitics):
 | IR drop VDD / VSS (typ) | 22.2 / 16.3 mV | 28.3 / 24.9 mV |
 | DRC / LEC / LVS | 0 / equivalent / match | 0 / equivalent / match |
 
+### FIFO depth 64
+
+The DMA output FIFOs (NPU read and write DMA, data sampler write DMA) had 32 entries, but their SRAM macros (`RM_IHPSG13_2P_64x32_c2`) have 64 words: half of every macro was unused. Two changes, in the original DMAs (`modules/dma/`, FPGA and simulation) and in the ASIC copies (`dma/`) alike:
+
+1. `OUTPUT_FIFO_ADDR_WIDTH = 6`: 64 entries.
+2. New parameter `OUTPUT_FIFO_RESERVE = 4`: the DMA stops accepting new data when only 4 entries are free. Before, it stopped at half full, so a 64-entry FIFO would still only fill to 34 entries.
+
+Why a reserve: the "almost full" signal is a register, and the side that sends the data also reacts one clock later. When the FIFO says stop, up to 2 more entries arrive. The equivalence test (`sim/tb_dma_equiv.sv`, 200,000 random cycles with back-pressure) now also counts overflows, i.e. data that arrives while the FIFO is full (it would be lost):
+
+| Stop when | FIFO max. | Overflows |
+|---|---|---|
+| half full (old), 32 entries | 18 of 32 | 0 |
+| half full, 64 entries | 34 of 64 | 0 |
+| 1 entry free | 64 of 64 | 2,337 (data lost) |
+| 2 entries free | 64 of 64 | 0 |
+| **4 entries free (used)** | **62 of 64** | **0** |
+
+2 is the exact limit; 4 keeps a margin. Simulation: `soc_tb` (all tests pass) and the equivalence test (original and ASIC copy identical).
+
+Cost (flow up to global routing, typical corner, 7 ns): the byte enables and last flags of the FIFOs are flip-flops and double; the read side needs 64:1 instead of 32:1 multiplexers.
+
+| | Before | FIFO depth 64 |
+|---|---|---|
+| Flip-flops | 7,494 | 8,320 (+826) |
+| Standard cells (after global routing) | 46,718 | 51,806 (+11 %) |
+| Utilization (std cells / core − macros) | 42.3 % | 46.0 % |
+| Setup slack after global routing (7 ns) | −0.023 ns | +0.020 ns |
+| Hold slack after global routing | +0.147 ns | +0.085 ns |
+
+The timing still holds (the worst path in both runs is the reset input, not the FIFO). A full run to sign-off is still open. Alternative if the area matters: put the 9 flip-flop bits per entry (byte enables + last) into a third macro per FIFO (`2P_64x22`).
+
 ## TODO
 
 - **Separate, adjustable supply for the SRAM array** (research on BNN bit error tolerance at reduced SRAM voltage):
@@ -926,7 +957,6 @@ Result (whole chip, complete run to sign-off, extracted parasitics):
   - Bit errors cannot be predicted with the digital flow (ideal simulation model, the liberty has no error model). They need transistor-level SPICE with Monte Carlo of the 6T cell (netlist in the PDK, `libs.ref/sg13g2_sram/cdl/`) plus the periphery at reduced `VDDARRAY`, giving a failure probability per operation and voltage, p(V). Needs the PDK SPICE models (incl. statistical/mismatch models, to check) and ngspice or Xyce (not installed yet); rare events need importance sampling.
   - Use p(V) in an error model (bit flips in an error-injecting SRAM wrapper in simulation, or at BNN level). Real error maps (which cells fail) only come from silicon.
   - SRAM share of the chip power today: about 5 % (5.4 of 104 mW at 143 MHz, whole chip after extraction, default switching activity; 8 of 77 mW at 100 MHz before the timing optimization), so the saving on this chip is modest; larger for accelerators with big weight memories.
-- **DMA burst length and FIFO depth** (for heavier workloads; measure first, then change):
+- **DMA burst length** (for heavier workloads; measure first, then change; the FIFO depth is done, see [FIFO depth 64](#fifo-depth-64)):
   - Burst length: `AXI_MAX_BURST_LEN` is 16 today (default; one line per DMA instance in `modules/npu_wrapper/npu_wrapper.sv` and `modules/data_sampler_wrapper/data_sampler_wrapper.sv`). 64 is supported by the DMAs (1–256, 4 KB boundaries handled), the AXI crossbar and the SRAM node. Gain: less address overhead per transfer (a few to about 10 % throughput on long transfers). Cost: a burst blocks the SRAM node longer, CPU accesses wait up to 64 instead of 16 cycles.
-  - FIFO depth: `OUTPUT_FIFO_ADDR_WIDTH` is 5 (32 entries, fixed inside the DMA module). The FIFO macros (`RM_IHPSG13_2P_64x32_c2`) have 64 words, so the upper half is unused today. Depth 64 (`OUTPUT_FIFO_ADDR_WIDTH = 6`) would use the full macros: free for the data part, but the byte enables and last flags (flip-flops) double: +864 flip-flops, about +5 mW. Alternative: put these 9 bits per entry into a third macro per FIFO (`2P_64x22`). A deeper FIFO only helps if the NPU or the AXI side stalls for longer stretches; today the DMA fills at most 18 entries (it stops accepting data at half full).
-  - How: a simulation test (one DMA transfer of e.g. 4 KB, burst 16/64 × FIFO depth 32/64; count cycles and bus occupancy). If it pays off, change the original RTL in `modules/` (FPGA and ASIC stay the same) in its own PR, apply the same change to the ASIC copies in `dma/` and rerun `sim/run_dma_equiv.sh`. The bigger bottleneck may be elsewhere: one 64-bit SRAM port shared by CPU, NPU, data sampler and SPI.
+  - How: a simulation test (one DMA transfer of e.g. 4 KB, burst 16/64; count cycles and bus occupancy). If it pays off, change the original RTL in `modules/` (FPGA and ASIC stay the same) in its own PR. The bigger bottleneck may be elsewhere: one 64-bit SRAM port shared by CPU, NPU, data sampler and SPI.
