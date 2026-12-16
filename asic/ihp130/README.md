@@ -1,6 +1,6 @@
 # Edge-MPSoC ASIC Flow (IHP SG13G2, 130 nm)
 
-This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, static timing analysis with OpenSTA, and place & route with OpenROAD up to detailed routing, extraction and final timing, for the whole chip including the I/O pad ring.
+This folder contains the open-source ASIC flow for the Edge-MPSoC, targeting the open IHP SG13G2 130 nm PDK. The flow is built up step by step, from RTL to GDS. Currently implemented: synthesis with Yosys down to IHP standard cells, static timing analysis with OpenSTA, place & route with OpenROAD up to detailed routing, extraction and final timing, and the GDS with the sign-off checks (LEC, DRC, LVS), for the whole chip including the I/O pad ring. System clock: 143 MHz target, about 150 MHz at the typical corner (see [Timing optimization](#timing-optimization-crossbar-registers-143-mhz)).
 
 ## Required tools
 
@@ -74,7 +74,7 @@ cd asic/ihp130
 ./run.sh corners    # check: timing and power of 6_cts at typ, fast, slow (not in the default run)
 ```
 
-Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `10000` = 100 MHz), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `KLAYOUT_PYTHON` (Python with the klayout package for the PDK DRC script, default `/opt/klayout-venv/bin/python`), `DRC_PARTS` (DRC processes in parallel, default `4`, each needs 2–3 GB RAM), `EQY` (Yosys EQY executable, default `eqy`, OSS CAD Suite), `LEC_JOBS` (LEC proofs in parallel, default all CPU cores), `TOP`, `BUILD_DIR`.
+Optional settings (environment variables): `PDK_ROOT` (default `/opt/pdks`), `CLK_PERIOD_PS` (synthesis target clock period, default `7000` = 143 MHz, same as `constraints/soc.sdc`), `STA_CORNERS` (default `"typ slow"`), `PADS` (`1` = whole chip with I/O pad ring, default; `0` = core only, see [Pad ring](#whole-chip-with-io-pad-ring-pads1)), `DIE_SIZE` (die edge in µm, default `2480` with pads, `1800` without), `CORE_MARGIN` (die-to-core margin in µm, default `370` with pads, `30` without), `THREADS` (threads for detailed routing, default all CPU cores), `OPENROAD` / `KLAYOUT` (executables, default `openroad` / `klayout`), `KLAYOUT_PYTHON` (Python with the klayout package for the PDK DRC script, default `/opt/klayout-venv/bin/python`), `DRC_PARTS` (DRC processes in parallel, default `4`, each needs 2–3 GB RAM), `EQY` (Yosys EQY executable, default `eqy`, OSS CAD Suite), `LEC_JOBS` (LEC proofs in parallel, default all CPU cores), `TOP`, `BUILD_DIR`.
 
 ```bash
 PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only, pins at the die edge
@@ -85,7 +85,7 @@ PADS=0 ./run.sh floorplan pdn pins place repair cts grt drt final   # core only,
 1. `<top>.def`: the routed layout exported from OpenROAD (`scripts/or_gds.tcl`)
 2. `<top>_merged.gds`: merged with the layouts of the library cells (standard cells, SRAMs, pads, bond pads) in KLayout (`scripts/kl_gds.py`)
 3. `<top>_seal.gds`: plus the seal ring around the die edge (PDK script `sealring.py`; whole chip only)
-4. `<top>.gds`: plus metal and active fill (the PDK fill scripts, run by `scripts/kl_fill.py`; most of the 25 min). This is the file for the fab. The metal fill is denser than the PDK default on Metal2/3 (0.42 µm between fill squares instead of 1.5–2 µm, the minimum of the rules) and Metal4 (1.0 µm), because the dense core otherwise has too little metal in some 800 × 800 µm windows (DRC `M2Fil.h`, `M3Fil.h`, `M4Fil.h`); Metal4/5 must not exceed 60 % for the whole chip (`M4.k`, `M5.k`).
+4. `<top>.gds`: plus metal and active fill (the PDK fill scripts, run by `scripts/kl_fill.py`; most of the 25 min). This is the file for the fab. The metal fill is denser than the PDK default on Metal2/3 (0.42 µm between fill squares instead of 1.5–2 µm, the minimum of the rules) and Metal4 (1.0 µm), because the dense core otherwise has too little metal in some 800 × 800 µm windows (DRC `M2Fil.h`, `M3Fil.h`, `M4Fil.h`); Metal4/5 must not exceed 60 % for the whole chip (`M4.k`, `M5.k`). On Metal2 the small 1 × 1 µm squares are replaced by rectangles: the free space between the vertical Metal2 wires of the core consists of narrow channels (1–2 µm) where a square grid rarely fits, so the space that the large squares leave free is cut into rectangles (1 to 5 µm wide, same distances; see `kl_fill.py`). In the centre window of the chip: 33.5 % Metal2 instead of 22.6 % (squares only; rule: at least 25 %).
 5. `<top>.png`: picture of the final layout.
 
 Open the result in KLayout (with the IHP layer colours; press `*` to see inside the cells):
@@ -382,7 +382,7 @@ The SPI slave clocks its TX register with the inverted SPI clock: `spi_sclk_i` �
 | `typ`  | 1.20 V, 25 °C  | typical silicon (same as synthesis) |
 | `slow` | 1.08 V, 125 °C | slow silicon, low voltage, hot: worst case for setup |
 
-The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 100 MHz, `spi_sclk` 25 MHz (FPGA: 50 MHz, see below), asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), and the electrical environment of the ports. That depends on what is built: for the core alone (synthesis, pre-layout STA, `PADS=0`) a block-level model (inputs driven by `sg13g2_buf_4`, outputs 50 fF); for the whole chip (`PADS=1`) the board behind the pads (inputs with 1 ns edges, outputs 10 pF). The SDC picks the case by checking whether the pad library is loaded.
+The SDC follows the FPGA constraints (`fpga/boards/test/constraints/constraints.xdc`): `sys_clk` 143 MHz (7 ns; FPGA: 100 MHz; the ASIC target was 100 MHz before the [timing optimization](#timing-optimization-crossbar-registers-143-mhz)), `spi_sclk` 25 MHz (FPGA: 50 MHz, see below), asynchronous clock groups, `test_mode_i = 0` (case analysis), same I/O budgets. ASIC additions: clock uncertainty and transition (no clock tree yet), and the electrical environment of the ports. That depends on what is built: for the core alone (synthesis, pre-layout STA, `PADS=0`) a block-level model (inputs driven by `sg13g2_buf_4`, outputs 50 fF); for the whole chip (`PADS=1`) the board behind the pads (inputs with 1 ns edges, outputs 10 pF). The SDC picks the case by checking whether the pad library is loaded.
 
 **Why 25 MHz SPI on the ASIC:** our chip is the SPI slave and the SPI master (microcontroller, Raspberry Pi, USB-SPI adapter, FPGA) sets the clock. SPI has no minimum clock, so 25 MHz is a maximum: every master that runs at 25 MHz or slower works. The output data leaves on the falling SPI edge and the master samples on the next rising edge, so the path clock pad → clock tree → flip-flop → output pad → board (4 ns budget) must fit into half a period. The output pads alone need 2.8 ns (typical) to 4.5 ns (slow corner) at 10 pF; with 50 MHz (10 ns) the slow corner would fail by about 2 ns, with 25 MHz (20 ns) it has 8 ns slack. The FPGA has no pads and keeps 50 MHz.
 
@@ -720,29 +720,30 @@ The stage only reports, it changes nothing in the layout.
 
 **Second lesson: hold at the SRAM inputs.** With the real wires, a few SRAM inputs (data and address of the FIFO and exec SRAM macros, hold time 0.4–0.5 ns) missed hold by up to 0.06 ns at the fast corner. The last repair before routing (`or_grt.tcl`) now uses larger margins: `-hold_margin 0.15 -setup_margin 0.1` (CTS stage: 0.05 ns).
 
-Results (whole chip, `PADS=1`, 2480 µm die, extracted parasitics):
+Results (whole chip, `PADS=1`, 2480 µm die, extracted parasitics, `sys_clk` target 7 ns = 143 MHz, after the [timing optimization](#timing-optimization-crossbar-registers-143-mhz)):
 
 | Corner | Setup WNS | Violating endpoints | Hold WNS | Max. frequency `sys_clk` | Slew / cap violations | Power |
 |---|---|---|---|---|---|---|
-| typ (1.20 V, 25 °C) | **−1.20 ns** | 18 | +0.097 ns | **89.3 MHz** | 2 / 0 | 77 mW |
-| fast (1.32 V, −40 °C) | +2.62 ns | 0 | +0.012 ns | 136 MHz | 0 / 0 | 101 mW |
-| slow (1.08 V, 125 °C) | **−7.73 ns** | 1,675 | +0.125 ns | **56.4 MHz** | 17 / 0 | 61 mW |
+| typ (1.20 V, 25 °C) | **+0.31 ns** | 0 | +0.042 ns | **149.5 MHz** | 0 / 0 | 104 mW |
+| fast (1.32 V, −40 °C) | +2.13 ns | 0 | +0.024 ns | 228 MHz | 0 / 0 | 131 mW |
+| slow (1.08 V, 125 °C) | **−3.66 ns** | 3,691 | +0.007 ns | **93.9 MHz** | 0 / 0 | 82 mW |
 
-Core only (`PADS=0`, 1800 µm die): typ −0.14 ns (98.7 MHz), slow −6.07 ns (62 MHz); one hold endpoint at the fast corner misses by 2 ps. IR drop (typ, whole chip): 22.2 mV VDD / 16.3 mV VSS (1.85 % / 1.36 %). SPI outputs (25 MHz, typ, 2200 µm die): +10.6 ns slack.
+IR drop (typ, whole chip): 28.3 mV VDD / 24.9 mV VSS (2.36 % / 2.07 %). Before the timing optimization (10 ns target): typ −1.20 ns (89.3 MHz), slow −7.73 ns (56.4 MHz), 17 slew violations at the slow corner; core only (`PADS=0`, 1800 µm die): typ 98.7 MHz, slow 62 MHz; SPI outputs (25 MHz, typ, 2200 µm die): +10.6 ns slack.
 
-- **Hold is met at all corners** (whole chip): the chip works at any clock frequency up to its setup limit.
-- **100 MHz is not reached** with the real wires: about 89 MHz at the typical corner, **56 MHz guaranteed** at the slow corner (2200 µm die: 97 / 61 MHz; same core and scripts, the last repair before routing ended at −1.75 instead of −0.87 ns: repair is a heuristic, small changes of the floorplan change its result). The remaining paths are long logic paths (about 80 cells, e.g. into the SRAMs and through the crossbar); the last repair could not shorten them further. 100 MHz needs RTL changes (pipeline stages), or the chip is specified for a lower clock.
-- **Slew violations at the slow corner** (17): 11 SRAM inputs (limit 0.60 ns at the slow corner, up to 0.82 ns) and 6 inputs of weak gates (up to 2.82 ns vs. 2.51 ns limit). Repair runs at the typical corner only; a multi-corner repair would fix them.
+- **Hold is met at all corners**: the chip works at any clock frequency up to its setup limit.
+- **143 MHz is met at the typical corner**, with a small margin (149.5 MHz). The slowest paths now run inside the NPU (read FIFO SRAM → NPU stub → write FIFO SRAM, see the timing optimization).
+- **Slow corner: 93.9 MHz guaranteed.** The same paths are about 1.6× slower there. Repair runs at the typical corner only; a chip that must run at 143 MHz in the worst case needs a multi-corner repair and more pipeline stages.
+- **No slew violations** at any corner (before: 17 at the slow corner, at SRAM inputs and weak gates).
 
 ### Stage 10: sign-off (lec, gds, drc, lvs)
 
-The stages after `final` build the GDS for the foundry and check it (how they work: [Run](#run)). Results of a complete run from `synth` to `report` (whole chip, 2480 µm die, commit `6859715`):
+The stages after `final` build the GDS for the foundry and check it (how they work: [Run](#run)). Results of a complete run from `synth` to `report` (whole chip, 2480 µm die, commit `f0c1166`, after the [timing optimization](#timing-optimization-crossbar-registers-143-mhz)):
 
 | Check | Result |
 |---|---|
 | DRC (PDK minimum rule set, 82 rules) | **0 violations** |
-| LEC (synthesis netlist vs. `9_final.v`) | **equivalent**, 34,185 partitions proved |
-| LVS (GDS vs. `9_final.v`, pads and SRAMs as black boxes) | **match**, all 63 circuits (chip and 62 cell types) |
+| LEC (synthesis netlist vs. `9_final.v`) | **equivalent**, 36,085 partitions proved |
+| LVS (GDS vs. `9_final.v`, pads and SRAMs as black boxes) | **match**, all 58 circuits (chip and 57 cell types) |
 
 The way to a clean DRC:
 
@@ -751,10 +752,12 @@ The way to a clean DRC:
 | 1 | die 2480 µm with bond pads and seal ring space | 1,426: `TV2.a/b` 1,414 (pad straps), `M2Fil.h`/`M3Fil.h`/`M4Fil.h` 12 windows (density) |
 | 2 | no strap vias where the VDD pad has its own pins on both top metals; denser metal fill (`kl_fill.py`) | 18 (`TV2`, all where the west straps meet the core ring) |
 | 3 | no strap vias where the net already has a via (placed by `pdngen`) | **0** |
+| 4 | timing optimization: more cells in the centre of the core, less room for Metal2 fill | 1: `M2Fil.h` (centre window 22.6 % Metal2, rule ≥ 25 %) |
+| 5 | Metal2 fill with rectangles instead of small squares (`kl_fill.py`) | **0** (centre window 33.5 %; Metal2 whole chip 56.1 %, rule ≤ 60 %) |
 
 - **LEC** found exactly one failed partition when one NAND gate in `9_final.v` was replaced by a NOR on purpose: the check does find errors.
 - **LVS** first left two differences on the chip level: the substrate ties of the seal ring and of the pad ring (`ptap1`), which the OpenROAD netlist cannot contain. They are removed on the chip level (`lvs_deck.py`), then the netlists match.
-- **Runtimes** on a 48-core server (two runs): `lec` 30–50 min, `gds` 30–60 min, `drc` 1.5–2.5 h, `lvs` 1.5–2.5 h; together about 4–6 h. They vary with the load of the server.
+- **Runtimes** on a 48-core server (three runs): `lec` 30–50 min, `gds` 30–60 min, `drc` 1–2.5 h, `lvs` 1–2.5 h; together about 3–6 h. They vary with the load of the server.
 
 ### Whole chip with I/O pad ring (PADS=1)
 
@@ -865,6 +868,55 @@ Lessons from the floorplan:
 4. **Scripts contain assumptions**: the pins stage (`PADS=0`) blocked the top edge above every macro, because until then all macros sat at the top. With the FIFO macros it blocked the whole top edge, without any error message: only the log showed it. Now `or_pins.tcl` checks for every macro which core edge it is next to.
 
 
+### Timing optimization (crossbar registers, 143 MHz)
+
+Before this step the chip missed its 100 MHz target: 89 MHz at the typical corner, 56 MHz at the slow corner. The repair steps of the flow cannot shorten a path that is long by design, so three small RTL changes were made, each checked in simulation and with the flow.
+
+**1. Find the slowest paths.** A small OpenROAD script listed the worst path to every failing endpoint and named its start and end flip-flop by the net on their output (the netlist is flat, but the nets keep the RTL names). Grouped by module, all failing paths ran from the AXI crossbar into the SPI slave (`u_axiplug.tx_counter`, a 16-bit counter). The counter itself is short; the problem was the path in front of it: crossbar register → write data handshake (`w_ready`) through the crossbar → SPI slave → counter, about 11 ns of logic in one cycle.
+
+**2. Registers in the crossbar** (`modules/soc_top/soc.sv`). The crossbar connects 5 masters with 4 targets; every connection has 5 channels (AW, W, B, AR, R). `LatencyMode: CUT_ALL_AX` put registers only on the two address channels, so data and responses ran through the crossbar as pure logic: master logic + crossbar + target logic in one cycle. `LatencyMode` is a 10-bit switch (one bit per channel, on the master side and on the target side); each bit adds a spill register (2-entry buffer that cuts `valid`/`data` and `ready`, full throughput, 1 cycle latency). Four settings, each run up to global routing (typical corner, 10 ns target):
+
+| Setting | Registers on | Setup slack | Std cells | BFM write / read (cycles) |
+|---|---|---|---|---|
+| `CUT_ALL_AX` (before) | address channels | −1.75 ns | 44,421 | 4 / 4 |
+| `+ CUT_SLV_PORTS` | + all channels, at the 5 masters | −0.06 ns | +7 % | 5 / 5 |
+| **`+ CUT_MST_PORTS`** (new) | + all channels, at the 4 targets | +0.03 ns | +10 % | 6 / 5 |
+| `CUT_ALL_PORTS` | all channels, both sides | +0.06 ns | +17 % | 7 / 6 |
+
+`CUT_ALL_AX | CUT_MST_PORTS` is the best compromise: one register stage in front of every target, so no path runs from a master through the crossbar into a target. Cost: reads take 1 cycle longer, writes 2 cycles. PicoRV32 needs about 4 cycles per instruction and has no cache, so one more cycle per fetch makes an instruction about 10 % longer in cycles, but the clock is about 65 % faster. The DMAs move bursts of up to 16 words: the extra cycle is paid once per burst.
+
+**3. Sparse connectivity matrix** (`soc.sv`). The two DMAs (NPU, data sampler) only move data to and from the data RAM, so they are connected to that target only. An unconnected entry becomes a small error slave inside the crossbar (decode error, `DECERR`). Same timing, about 4 % fewer cells. The simulation behaves exactly as before (same results, same transfers).
+
+**4. Push the clock target.** Repair stops as soon as the target is met: with a 10 ns target, +0.03 ns slack only says "100 MHz works". Tighter targets (8, 7, 6.5 ns, SDC and `CLK_PERIOD_PS`) showed the next limits. At 8 ns: the test data counter of the data sampler, `dummy_data_q` (64-bit counter, 63 AND gates in a row). It restarts at 2 for every transfer and counts at most 2^17 − 1 beats, so it never exceeds 2^18: an 18-bit counter, zero-extended to 64 bits, gives exactly the same data (`modules/data_sampler_wrapper/data_sampler_wrapper.sv`). Variants at 8 ns (up to global routing, typical corner):
+
+| Variant (all with the sparse matrix) | Setup slack | Std cells | Slowest path |
+|---|---|---|---|
+| `CUT_ALL_AX` | −1.04 ns | 43,528 | `dummy_data_q` counter |
+| + Kogge-Stone adders in Yosys (`-extra-map +/choices/kogge-stone.v`) | −1.41 ns | 43,687 | crossbar |
+| + 18-bit counter | −1.43 ns | 43,219 | crossbar |
+| + 18-bit counter + `CUT_MST_PORTS` (new) | +0.07 ns | 46,639 | – |
+
+The flow-only fix (fast parallel-prefix adders everywhere) removed the counter path but made the crossbar paths slower; the targeted RTL change won. Only crossbar registers and the counter change together meet 8 ns. Further targets with this design: 7 ns met after extraction with +0.31 ns (149.5 MHz), 6.5 ns with +0.18 ns (158 MHz). The flow now uses **7 ns (143 MHz)**, a small margin below the limit. The slowest path is now inside the NPU: read FIFO SRAM → NPU stub (+1 on each 32-bit half) → write FIFO SRAM. SRAM outputs are slow, so SRAM → logic → SRAM in one cycle is a natural limit; the stub will be replaced by the real NPU core.
+
+**Tried, not used:** an extra register stage (`axi_cut`) between the SPI slave and the crossbar (with the crossbar registers no measurable gain: both variants meet 7 ns within the run-to-run noise); registers only on the read data channel at the targets (`MuxR`, −2.35 ns at 8 ns). The SPI slave (an IP block) stays unchanged: its counter is no longer on a critical path.
+
+**Simulation.** `soc_tb` with Verilator 5.055: BFM, data sampler and PicoRV32 tests pass, with the same data as before; DMA equivalence test (`sim/run_dma_equiv.sh`): pass. The SPI test of `soc_tb` failed in this Verilator version even without any change: the SPI IP updates registers with blocking assignments (`=`) in clocked blocks, and the simulator may evaluate them in a different order (a simulation race; synthesis builds the same flip-flops). With non-blocking assignments (`<=`) in a local copy all tests pass; the SPI IP in the repository is unchanged.
+
+Result (whole chip, complete run to sign-off, extracted parasitics):
+
+| | Before (10 ns target) | After (7 ns target) |
+|---|---|---|
+| Max. frequency typ / slow / fast | 89.3 / 56.4 / 136 MHz | **149.5 / 93.9 / 228 MHz** |
+| Setup slack typ | −1.20 ns | +0.31 ns |
+| Hold | met at all corners | met at all corners |
+| Slew violations (slow corner) | 17 | 0 |
+| Standard cells / flip-flops | 44,503 / 6,698 | 46,815 (+5 %) / 7,494 |
+| Utilization (std cells / core − macros) | 39.9 % | 42.3 % |
+| Power typ (default activity) | 77 mW at 100 MHz | 104 mW at 143 MHz |
+| Energy per clock cycle | 0.77 nJ | 0.73 nJ |
+| IR drop VDD / VSS (typ) | 22.2 / 16.3 mV | 28.3 / 24.9 mV |
+| DRC / LEC / LVS | 0 / equivalent / match | 0 / equivalent / match |
+
 ## TODO
 
 - **Separate, adjustable supply for the SRAM array** (research on BNN bit error tolerance at reduced SRAM voltage):
@@ -873,7 +925,7 @@ Lessons from the floorplan:
   - Limits: the macros are specified for 1.08–1.32 V only. Below that there are no timing or power models, so STA cannot sign off the low-voltage mode (experiment mode outside the datasheet).
   - Bit errors cannot be predicted with the digital flow (ideal simulation model, the liberty has no error model). They need transistor-level SPICE with Monte Carlo of the 6T cell (netlist in the PDK, `libs.ref/sg13g2_sram/cdl/`) plus the periphery at reduced `VDDARRAY`, giving a failure probability per operation and voltage, p(V). Needs the PDK SPICE models (incl. statistical/mismatch models, to check) and ngspice or Xyce (not installed yet); rare events need importance sampling.
   - Use p(V) in an error model (bit flips in an error-injecting SRAM wrapper in simulation, or at BNN level). Real error maps (which cells fail) only come from silicon.
-  - SRAM share of the chip power today: about 10 % (8 of 77 mW, whole chip after extraction, default switching activity), so the saving on this chip is modest; larger for accelerators with big weight memories.
+  - SRAM share of the chip power today: about 5 % (5.4 of 104 mW at 143 MHz, whole chip after extraction, default switching activity; 8 of 77 mW at 100 MHz before the timing optimization), so the saving on this chip is modest; larger for accelerators with big weight memories.
 - **DMA burst length and FIFO depth** (for heavier workloads; measure first, then change):
   - Burst length: `AXI_MAX_BURST_LEN` is 16 today (default; one line per DMA instance in `modules/npu_wrapper/npu_wrapper.sv` and `modules/data_sampler_wrapper/data_sampler_wrapper.sv`). 64 is supported by the DMAs (1–256, 4 KB boundaries handled), the AXI crossbar and the SRAM node. Gain: less address overhead per transfer (a few to about 10 % throughput on long transfers). Cost: a burst blocks the SRAM node longer, CPU accesses wait up to 64 instead of 16 cycles.
   - FIFO depth: `OUTPUT_FIFO_ADDR_WIDTH` is 5 (32 entries, fixed inside the DMA module). The FIFO macros (`RM_IHPSG13_2P_64x32_c2`) have 64 words, so the upper half is unused today. Depth 64 (`OUTPUT_FIFO_ADDR_WIDTH = 6`) would use the full macros: free for the data part, but the byte enables and last flags (flip-flops) double: +864 flip-flops, about +5 mW. Alternative: put these 9 bits per entry into a third macro per FIFO (`2P_64x22`). A deeper FIFO only helps if the NPU or the AXI side stalls for longer stretches; today the DMA fills at most 18 entries (it stops accepting data at half full).
