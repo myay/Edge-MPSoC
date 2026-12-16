@@ -10,7 +10,9 @@
 //   - Handles backpressure correctly
 //   - AXIS always ready
 //   - Zero-poisoning resolved via structural packing block
-//   - Data path: RDMA -> NPU stub (+1 on each 32-bit word) -> WDMA -> memory
+//   - Data path: RDMA -> NPU core -> WDMA -> memory
+//     NpuCore = "BNN":  bnn_core (modules/bnn_core), parameters Bnn*
+//     NpuCore = "STUB": placeholder, +1 on each 32-bit word
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -20,6 +22,12 @@ import npu_wrapper_regs_pkg::*;
 
 module npu_wrapper #(
                      parameter int unsigned NumMasters = 1,
+                     parameter string       NpuCore     = "BNN",  // "BNN" or "STUB"
+                     parameter int unsigned BnnM        = 8,      // computing units
+                     parameter int unsigned BnnN        = 64,     // XNOR gates per unit
+                     parameter int unsigned BnnDataflow = 0,      // 0 OS, 1 WS
+                     parameter int unsigned BnnR        = 64,     // WS accumulators per unit
+                     parameter int unsigned BnnPcPipe   = 2,      // popcount pipeline
                      parameter		    type axi_cfg_req_t = logic,
                      parameter		    type axi_cfg_resp_t = logic,
                      parameter		    type axi_data_req_t = logic,
@@ -48,6 +56,7 @@ module npu_wrapper #(
    // =========================================================================
 
    npu_wrapper_regs_pkg::npu_wrapper_regs__out_t regs_hwif_out;
+   npu_wrapper_regs_pkg::npu_wrapper_regs__in_t  regs_hwif_in;
 
    // =========================================================================
    // AXI-LITE WIRES
@@ -228,9 +237,8 @@ module npu_wrapper #(
    logic [3:0]	debug_wdma_status_error;
 
    // =========================================================================
-   // NPU STUB (placeholder for the real NPU core)
-   //   RDMA stream in -> add 1 to each 32-bit word -> stream out to WDMA.
-   //   Valid/ready/keep/last pass straight through.
+   // NPU CORE
+   //   RDMA stream in -> core -> stream out to WDMA
    // =========================================================================
 
    logic [63:0]	npu_out_data;
@@ -239,12 +247,55 @@ module npu_wrapper #(
    logic [7:0]	npu_out_keep;
    logic	npu_out_last;
 
-   assign npu_out_data   = { npu_core_data[63:32] + 32'd1,
-                             npu_core_data[31:0]  + 32'd1 };
-   assign npu_out_valid  = npu_core_valid;
-   assign npu_out_keep   = npu_core_keep;
-   assign npu_out_last   = npu_core_last_raw;
-   assign npu_core_ready = npu_out_ready;
+   logic        bnn_busy;
+   logic        bnn_done;
+   logic [15:0] bnn_jobs_q;
+
+   if (NpuCore == "BNN") begin : g_bnn
+      // BNN layer accelerator; layer size from the BNN registers
+      bnn_core #(
+                 .M        ( BnnM        ),
+                 .N        ( BnnN        ),
+                 .DATAFLOW ( BnnDataflow ),
+                 .R        ( BnnR        ),
+                 .PC_PIPE  ( BnnPcPipe   )
+                 ) i_bnn_core (
+                               .clk_i        ( clk_i  ),
+                               .rst_ni       ( rst_ni ),
+                               .cfg_chunks_i ( regs_hwif_out.REG_BNN_CHUNKS.value.value ),
+                               .cfg_groups_i ( regs_hwif_out.REG_BNN_GROUPS.value.value ),
+                               .cfg_cols_i   ( regs_hwif_out.REG_BNN_COLS.value.value   ),
+                               .s_data_i     ( npu_core_data  ),
+                               .s_valid_i    ( npu_core_valid ),
+                               .s_ready_o    ( npu_core_ready ),
+                               .m_data_o     ( npu_out_data   ),
+                               .m_valid_o    ( npu_out_valid  ),
+                               .m_ready_i    ( npu_out_ready  ),
+                               .m_last_o     ( npu_out_last   ),
+                               .busy_o       ( bnn_busy       ),
+                               .done_o       ( bnn_done       )
+                               );
+      assign npu_out_keep = 8'hFF;
+   end else begin : g_stub
+      // placeholder: +1 on each 32-bit word, valid/ready/keep/last pass through
+      assign npu_out_data   = { npu_core_data[63:32] + 32'd1,
+                                npu_core_data[31:0]  + 32'd1 };
+      assign npu_out_valid  = npu_core_valid;
+      assign npu_out_keep   = npu_core_keep;
+      assign npu_out_last   = npu_core_last_raw;
+      assign npu_core_ready = npu_out_ready;
+      assign bnn_busy       = 1'b0;
+      assign bnn_done       = 1'b0;
+   end
+
+   // job counter and status for software (REG_BNN_STATUS)
+   always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni)       bnn_jobs_q <= '0;
+      else if (bnn_done) bnn_jobs_q <= bnn_jobs_q + 1'b1;
+   end
+
+   assign regs_hwif_in.REG_BNN_STATUS.busy.next = bnn_busy;
+   assign regs_hwif_in.REG_BNN_STATUS.jobs.next = bnn_jobs_q;
 
    // =========================================================================
    // INTERMEDIATE DMA ROUTING WIRES
@@ -484,7 +535,7 @@ module npu_wrapper #(
 
    assign s_axil_awvalid     = axil_req.aw_valid;
    assign axil_resp.aw_ready = s_axil_awready;
-   assign s_axil_awaddr      = {27'h0, axil_req.aw.addr[4:0]};
+   assign s_axil_awaddr      = {26'h0, axil_req.aw.addr[5:0]};
    assign s_axil_awprot      = axil_req.aw.prot;
 
    assign s_axil_wvalid      = axil_req.w_valid;
@@ -498,7 +549,7 @@ module npu_wrapper #(
 
    assign s_axil_arvalid     = axil_req.ar_valid;
    assign axil_resp.ar_ready = s_axil_arready;
-   assign s_axil_araddr      = {27'h0, axil_req.ar.addr[4:0]};
+   assign s_axil_araddr      = {26'h0, axil_req.ar.addr[5:0]};
    assign s_axil_arprot      = axil_req.ar.prot;
 
    assign axil_resp.r_valid  = s_axil_rvalid;
@@ -518,7 +569,7 @@ module npu_wrapper #(
 
                                         .s_axil_awready  ( s_axil_awready ),
                                         .s_axil_awvalid  ( s_axil_awvalid ),
-                                        .s_axil_awaddr   ( s_axil_awaddr  ),
+                                        .s_axil_awaddr   ( s_axil_awaddr[5:0] ),
                                         .s_axil_awprot   ( s_axil_awprot  ),
 
                                         .s_axil_wready   ( s_axil_wready  ),
@@ -532,7 +583,7 @@ module npu_wrapper #(
 
                                         .s_axil_arready  ( s_axil_arready ),
                                         .s_axil_arvalid  ( s_axil_arvalid ),
-                                        .s_axil_araddr   ( s_axil_araddr  ),
+                                        .s_axil_araddr   ( s_axil_araddr[5:0] ),
                                         .s_axil_arprot   ( s_axil_arprot  ),
 
                                         .s_axil_rready   ( s_axil_rready  ),
@@ -540,6 +591,7 @@ module npu_wrapper #(
                                         .s_axil_rdata    ( s_axil_rdata   ),
                                         .s_axil_rresp    ( s_axil_rresp   ),
 
+                                        .hwif_in         ( regs_hwif_in   ),
                                         .hwif_out        ( regs_hwif_out  )
                                         );
 

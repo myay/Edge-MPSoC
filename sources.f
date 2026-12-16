@@ -183,6 +183,9 @@ ${UVM_HOME}/uvm_pkg.sv
 ./modules/npu_wrapper/regs/generated/npu_wrapper_regs_pkg.sv   
 ./modules/npu_wrapper/regs/generated/npu_wrapper_regs.sv
 ./modules/dma/axi_dma_rd.sv
+./modules/bnn_core/bnn_popcount.sv
+./modules/bnn_core/bnn_gearbox.sv
+./modules/bnn_core/bnn_core.sv
 ./modules/npu_wrapper/npu_wrapper.sv 
 
 // data sampler

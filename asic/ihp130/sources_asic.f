@@ -165,6 +165,9 @@
 sram/dma_fifo_mem_ihp.sv
 dma/axi_dma_rd.sv
 dma/axi_dma_wr.sv
+../../modules/bnn_core/bnn_popcount.sv
+../../modules/bnn_core/bnn_gearbox.sv
+../../modules/bnn_core/bnn_core.sv
 ../../modules/npu_wrapper/npu_wrapper.sv 
 
 // data sampler
