@@ -13,6 +13,8 @@
 //   - Data path: RDMA -> NPU core -> WDMA -> memory
 //     NpuCore = "BNN":  bnn_core (modules/bnn_core), parameters Bnn*
 //     NpuCore = "STUB": placeholder, +1 on each 32-bit word
+//   - Debug prints (simulation): only with DEBUG_PRINT defined
+//     (run_soc_tb.sh 'debug'); the error monitor runs whenever SYNTHESIS is not set
 // ============================================================================
 
 `include "axi_typedefs.svh"
