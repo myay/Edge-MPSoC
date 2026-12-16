@@ -40,6 +40,31 @@ addrmap npu_wrapper_regs {
 	    reset = 1'b0;
         } valid[1];
     } REG_WDMA_CTRL @0x14;
+
+    // BNN core: layer of the next job (see modules/bnn_core/bnn_core.sv)
+    reg {
+        name = "BNN Chunks per Neuron";
+        desc = "C = beta / N: XNOR chunks of N bits per neuron";
+        field { hw=r; sw=rw; reset = 16'd1; } value[16];
+    } REG_BNN_CHUNKS @0x18;
+
+    reg {
+        name = "BNN Neuron Groups";
+        desc = "G = alpha / M: groups of M neurons";
+        field { hw=r; sw=rw; reset = 16'd1; } value[16];
+    } REG_BNN_GROUPS @0x1C;
+
+    reg {
+        name = "BNN Input Columns";
+        desc = "D = delta: input columns (WS: at most R)";
+        field { hw=r; sw=rw; reset = 16'd1; } value[16];
+    } REG_BNN_COLS @0x20;
+
+    reg {
+        name = "BNN Status";
+        field { hw=w; sw=r; desc = "a job is running"; } busy[0:0];
+        field { hw=w; sw=r; desc = "completed jobs since reset (wraps)"; } jobs[31:16];
+    } REG_BNN_STATUS @0x24;
 };
 
 // peakrdl regblock npu_wrapper_regs.rdl --cpuif axi4-lite -o ./peakrdl/

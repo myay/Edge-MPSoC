@@ -4,8 +4,25 @@
 package npu_wrapper_regs_pkg;
 
     localparam NPU_WRAPPER_REGS_DATA_WIDTH = 32;
-    localparam NPU_WRAPPER_REGS_MIN_ADDR_WIDTH = 5;
-    localparam NPU_WRAPPER_REGS_SIZE = 'h18;
+    localparam NPU_WRAPPER_REGS_MIN_ADDR_WIDTH = 6;
+    localparam NPU_WRAPPER_REGS_SIZE = 'h28;
+
+    typedef struct {
+        logic next;
+    } npu_wrapper_regs__REG_BNN_STATUS__busy__in_t;
+
+    typedef struct {
+        logic [15:0] next;
+    } npu_wrapper_regs__REG_BNN_STATUS__jobs__in_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_BNN_STATUS__busy__in_t busy;
+        npu_wrapper_regs__REG_BNN_STATUS__jobs__in_t jobs;
+    } npu_wrapper_regs__REG_BNN_STATUS__in_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_BNN_STATUS__in_t REG_BNN_STATUS;
+    } npu_wrapper_regs__in_t;
 
     typedef struct {
         logic [31:0] value;
@@ -56,11 +73,38 @@ package npu_wrapper_regs_pkg;
     } npu_wrapper_regs__REG_WDMA_CTRL__out_t;
 
     typedef struct {
+        logic [15:0] value;
+    } npu_wrapper_regs__REG_BNN_CHUNKS__value__out_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_BNN_CHUNKS__value__out_t value;
+    } npu_wrapper_regs__REG_BNN_CHUNKS__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } npu_wrapper_regs__REG_BNN_GROUPS__value__out_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_BNN_GROUPS__value__out_t value;
+    } npu_wrapper_regs__REG_BNN_GROUPS__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } npu_wrapper_regs__REG_BNN_COLS__value__out_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_BNN_COLS__value__out_t value;
+    } npu_wrapper_regs__REG_BNN_COLS__out_t;
+
+    typedef struct {
         npu_wrapper_regs__REG_RDMA_ADDR__out_t REG_RDMA_ADDR;
         npu_wrapper_regs__REG_RDMA_LEN__out_t REG_RDMA_LEN;
         npu_wrapper_regs__REG_RDMA_CTRL__out_t REG_RDMA_CTRL;
         npu_wrapper_regs__REG_WDMA_ADDR__out_t REG_WDMA_ADDR;
         npu_wrapper_regs__REG_WDMA_LEN__out_t REG_WDMA_LEN;
         npu_wrapper_regs__REG_WDMA_CTRL__out_t REG_WDMA_CTRL;
+        npu_wrapper_regs__REG_BNN_CHUNKS__out_t REG_BNN_CHUNKS;
+        npu_wrapper_regs__REG_BNN_GROUPS__out_t REG_BNN_GROUPS;
+        npu_wrapper_regs__REG_BNN_COLS__out_t REG_BNN_COLS;
     } npu_wrapper_regs__out_t;
 endpackage
