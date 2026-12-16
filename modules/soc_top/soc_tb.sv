@@ -89,30 +89,33 @@ module soc_tb;
       // BNN LAYER TEST (NPU core = bnn_core, see modules/bnn_core)
       //   1. random layer (C chunks per neuron, G groups, D columns) and the
       //      golden result: out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]
-      //   2. the BFM writes the input stream (order of the dataflow) into the
-      //      data SRAM
-      //   3. layer size into the BNN registers, then WDMA (result) and RDMA
-      //      (stream) descriptors
+      //   2. the BFM writes the weight block (thresholds + weights) and the
+      //      inputs into the data SRAM, each stored once, in the layout of
+      //      bnn_desc_gen (inputs: OS column by column, WS chunk-major)
+      //   3. layer size and addresses into the BNN registers, WDMA (result),
+      //      then start: the descriptor generator issues the read transfers
       //   4. wait until REG_BNN_STATUS.jobs counts up, read and check the result
       // =====================================================================
       #1000;
       begin : bnn_layer_test
-         int          M, N, WSf, C, G, D, A, nwords, nout, errors, jobs0;
+         int          M, N, WSf, C, G, D, A, TPC, TC, errors, jobs0, nout;
          logic [511:0] wts [][];
          logic [511:0] xs  [][];
          int           thr [];
-         logic [511:0] chunks [$];
-         logic [63:0]  words [$];
+         logic [511:0] wblk [$];      // weight block in chunks
+         logic [511:0] xblk [$];      // inputs in chunks
+         logic [63:0]  wwords [$], xwords [$];
          bit           exp_bits [$];
          logic [511:0] mask, ch;
-         logic [63:0]  rd, wd;
-         logic [31:0]  src, dst;
+         logic [63:0]  rd;
+         logic [31:0]  waddr, xaddr, dst;
 
          M   = i_soc.i_npu_top.BnnM;
          N   = i_soc.i_npu_top.BnnN;
          WSf = i_soc.i_npu_top.BnnDataflow;
-         C = 2;  G = 2;  D = 3;  A = G * M;
-         src = 32'h1000_1000;  dst = 32'h1000_3000;
+         C = 3;  G = 2;  D = 3;  A = G * M;
+         TPC = N / 16;  TC = (M + TPC - 1) / TPC;
+         waddr = 32'h1000_0800;  xaddr = 32'h1000_1400;  dst = 32'h1000_1800;
          mask = (N == 512) ? '1 : ((512'd1 << N) - 1);
          errors = 0;
          $display(">>>[TB] BNN test: M=%0d N=%0d %s, layer C=%0d G=%0d D=%0d",
@@ -135,56 +138,48 @@ module soc_tb;
                xs[d][c] &= mask;
             end
          end
-         // stream in the order of the dataflow, expected bits in output order
+         // expected bits in output order (OS: for d: for g, WS: for g: for d)
          for (int o = 0; o < (WSf ? G : D); o++)
-           for (int p = 0; p < (WSf ? 1 : G); p++) begin
-              int g;
-              g = WSf ? o : p;
-              for (int i = 0; i < M; i++) chunks.push_back(512'(thr[g*M+i]));
-              for (int c = 0; c < C; c++) begin
-                 if (!WSf) chunks.push_back(xs[o][c]);
-                 for (int i = 0; i < M; i++) chunks.push_back(wts[g*M+i][c]);
-                 if (WSf) for (int d = 0; d < D; d++) chunks.push_back(xs[d][c]);
-              end
-              for (int d = 0; d < (WSf ? D : 1); d++)
-                for (int i = 0; i < M; i++) begin
-                   int cnt, col;
-                   cnt = 0;  col = WSf ? d : o;
-                   for (int c = 0; c < C; c++) cnt += $countones(~(wts[g*M+i][c] ^ xs[col][c]) & mask);
-                   exp_bits.push_back(cnt > thr[g*M+i]);
-                end
-           end
-         // chunks -> 64-bit words
-         if (N < 64) begin
-            for (int k = 0; k < chunks.size(); k += 64 / N) begin
-               wd = '0;
-               for (int j = 0; j < 64 / N && k + j < chunks.size(); j++) begin
-                  ch = chunks[k+j];
-                  for (int b = 0; b < N; b++) wd[j*N + b] = ch[b];
-               end
-               words.push_back(wd);
+           for (int p = 0; p < (WSf ? D : G); p++)
+             for (int i = 0; i < M; i++) begin
+                int cnt, g, d;
+                g = WSf ? o : p;  d = WSf ? p : o;  cnt = 0;
+                for (int c = 0; c < C; c++) cnt += $countones(~(wts[g*M+i][c] ^ xs[d][c]) & mask);
+                exp_bits.push_back(cnt > thr[g*M+i]);
+             end
+
+         // 2. memory images: weight block and inputs, each stored once
+         for (int g = 0; g < G; g++) begin
+            for (int k = 0; k < TC; k++) begin
+               ch = '0;
+               for (int j = 0; j < TPC; j++)
+                 if (k * TPC + j < M) ch[j*16 +: 16] = 16'(thr[g*M + k*TPC + j]);
+               wblk.push_back(ch);
             end
-         end else begin
-            foreach (chunks[k]) for (int j = 0; j < N / 64; j++) words.push_back(chunks[k][j*64 +: 64]);
+            for (int c = 0; c < C; c++)
+              for (int i = 0; i < M; i++) wblk.push_back(wts[g*M+i][c]);
          end
-         nwords = words.size();
-         nout   = (exp_bits.size() + 63) / 64;
+         for (int o = 0; o < (WSf ? C : D); o++)
+           for (int p = 0; p < (WSf ? D : C); p++)
+             xblk.push_back(WSf ? xs[p][o] : xs[o][p]);
+         foreach (wblk[k]) for (int j = 0; j < N / 64; j++) wwords.push_back(wblk[k][j*64 +: 64]);
+         foreach (xblk[k]) for (int j = 0; j < N / 64; j++) xwords.push_back(xblk[k][j*64 +: 64]);
+         foreach (wwords[k]) i_soc.i_cpu_bfm.axi_write(waddr + 8*k, wwords[k]);
+         foreach (xwords[k]) i_soc.i_cpu_bfm.axi_write(xaddr + 8*k, xwords[k]);
+         nout = (exp_bits.size() + 63) / 64;
 
-         // 2. input stream into the data SRAM
-         foreach (words[k]) i_soc.i_cpu_bfm.axi_write(src + 8*k, words[k]);
-
-         // 3. layer size, WDMA, RDMA
+         // 3. layer size, addresses, WDMA, start
          i_soc.i_cpu_bfm.axi_read(32'h4000_0024, rd);
          jobs0 = rd[31:16];
          i_soc.i_cpu_bfm.axi_write(32'h4000_0018, 64'(C));
          i_soc.i_cpu_bfm.axi_write(32'h4000_001C, 64'(G));
          i_soc.i_cpu_bfm.axi_write(32'h4000_0020, 64'(D));
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0028, 64'(waddr));     // weight block
+         i_soc.i_cpu_bfm.axi_write(32'h4000_002C, 64'(xaddr));     // inputs
          i_soc.i_cpu_bfm.axi_write(32'h4000_000C, 64'(dst));       // WDMA_ADDR
          i_soc.i_cpu_bfm.axi_write(32'h4000_0010, 64'(8 * nout));  // WDMA_LEN (bytes)
          i_soc.i_cpu_bfm.axi_write(32'h4000_0014, 64'd1);          // WDMA start
-         i_soc.i_cpu_bfm.axi_write(32'h4000_0000, 64'(src));       // RDMA_ADDR
-         i_soc.i_cpu_bfm.axi_write(32'h4000_0004, 64'(8 * nwords));// RDMA_LEN (bytes)
-         i_soc.i_cpu_bfm.axi_write(32'h4000_0008, 64'd1);          // RDMA start
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0030, 64'd1);          // BNN start
 
          // 4. wait for the job, then check the result in memory
          do begin
@@ -204,8 +199,8 @@ module soc_tb;
             end
          end
          if (errors == 0)
-           $display(">>>[TB] SUCCESS: BNN layer, %0d stream words, %0d output bits correct",
-                    nwords, exp_bits.size());
+           $display(">>>[TB] SUCCESS: BNN layer, weights %0d + inputs %0d words in memory, %0d output bits correct",
+                    wwords.size(), xwords.size(), exp_bits.size());
          else
            $display(">>>[TB] FAIL: BNN layer, %0d wrong output bits", errors);
       end

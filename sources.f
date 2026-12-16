@@ -164,6 +164,7 @@
 ./modules/dma/axi_dma_rd.sv
 ./modules/bnn_core/bnn_popcount.sv
 ./modules/bnn_core/bnn_gearbox.sv
+./modules/bnn_core/bnn_desc_gen.sv
 ./modules/bnn_core/bnn_core.sv
 ./modules/npu_wrapper/npu_wrapper.sv 
 
