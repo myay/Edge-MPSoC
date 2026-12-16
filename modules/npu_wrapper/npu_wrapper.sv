@@ -13,6 +13,8 @@
 //   - Data path: RDMA -> NPU core -> WDMA -> memory
 //     NpuCore = "BNN":  bnn_core (modules/bnn_core), parameters Bnn*
 //     NpuCore = "STUB": placeholder, +1 on each 32-bit word
+//   - Debug prints (simulation): define SYNTHESIS or NPU_NO_DEBUG_PRINTS to
+//     switch them off (long runs, e.g. verification/perf)
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -143,11 +145,13 @@ module npu_wrapper #(
             desc_addr_q  <= rdma_addr;
             desc_len_q   <= rdma_len;
 
+`ifndef NPU_NO_DEBUG_PRINTS
 `ifndef SYNTHESIS
             $display("[%0t] RDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      rdma_addr,
                      rdma_len);
+`endif
 `endif
          end
 
@@ -155,9 +159,11 @@ module npu_wrapper #(
 
             desc_valid_q <= 1'b0;
 
+`ifndef NPU_NO_DEBUG_PRINTS
 `ifndef SYNTHESIS
             $display("[%0t] DMA DESC ACCEPTED",
                      $time);
+`endif
 `endif
          end
       end
@@ -209,11 +215,13 @@ module npu_wrapper #(
             wdesc_addr_q  <= wdma_addr;
             wdesc_len_q   <= wdma_len;
 
+`ifndef NPU_NO_DEBUG_PRINTS
 `ifndef SYNTHESIS
             $display("[%0t] WDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      wdma_addr,
                      wdma_len);
+`endif
 `endif
          end
 
@@ -221,9 +229,11 @@ module npu_wrapper #(
 
             wdesc_valid_q <= 1'b0;
 
+`ifndef NPU_NO_DEBUG_PRINTS
 `ifndef SYNTHESIS
             $display("[%0t] WDMA DESC ACCEPTED",
                      $time);
+`endif
 `endif
          end
       end
@@ -636,6 +646,7 @@ module npu_wrapper #(
                                         .hwif_out        ( regs_hwif_out  )
                                         );
 
+`ifndef NPU_NO_DEBUG_PRINTS
 `ifndef SYNTHESIS
    // =========================================================================
    // DEBUG PRINTS
@@ -709,6 +720,7 @@ module npu_wrapper #(
          $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
       end
    end
+`endif
 `endif
 
 endmodule

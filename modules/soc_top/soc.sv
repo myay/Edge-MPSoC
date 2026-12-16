@@ -11,7 +11,12 @@
 module soc #(
 	     parameter int unsigned SocAddrWidth = 32,
 	     parameter int unsigned SocDataWidth = 64,
-	     parameter int unsigned SocIdWidth = 4
+	     parameter int unsigned SocIdWidth = 4,
+	     // BNN core in the NPU wrapper (see modules/bnn_core/README.md)
+	     parameter int unsigned BnnM        = 8,
+	     parameter int unsigned BnnN        = 64,
+	     parameter int unsigned BnnDataflow = 0,     // 0 OS, 1 WS
+	     parameter int unsigned BnnR        = 64
 	     )(
 	       input logic	  clk_i,
 	       input logic	  rst_ni,
@@ -307,6 +312,10 @@ module soc #(
    // Target 1: NPU Co-processor Configuration Port
    npu_wrapper #(
 		 .NumMasters      ( 1 ),
+		 .BnnM            ( BnnM ),
+		 .BnnN            ( BnnN ),
+		 .BnnDataflow     ( BnnDataflow ),
+		 .BnnR            ( BnnR ),
 		 .axi_cfg_req_t   ( mst_req_t ),
 		 .axi_cfg_resp_t  ( mst_resp_t ),
 		 .axi_data_req_t  ( slv_req_t ),
