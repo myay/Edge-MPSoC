@@ -218,7 +218,12 @@ module soc #(
 								 MaxMstTrans:        32'd8,
 								 MaxSlvTrans:        32'd8,
 								 FallThrough:        1'b0,
-								 LatencyMode:        axi_pkg::CUT_ALL_AX,
+								 // Address channels cut on both sides; all channels
+								 // cut at the 4 target ports (one register stage in
+								 // front of each target): no combinational path from
+								 // a master through the crossbar into a target.
+								 // Latency: reads +1, writes +2 cycles; throughput same.
+								 LatencyMode:        axi_pkg::CUT_ALL_AX | axi_pkg::CUT_MST_PORTS,
 								 AxiIdWidthSlvPorts: 4,     // Matches TB_ID_W_SLV from axi_typedefs.svh
 								 AxiIdUsedSlvPorts:  4,
 								 AxiAddrWidth:       32,    // Matches TB_ADDR_W
@@ -229,11 +234,14 @@ module soc #(
 								 };
 
    // Rows = Requesting Masters (5), Columns = Targets (4) -> [Target 3, Target 2, Target 1, Target 0]
+   // The two DMAs only move data to/from the Data RAM, so they are connected to
+   // Target 3 only (fewer crossbar paths, smaller area). An access to another
+   // target gets a decode error (DECERR) from the crossbar.
    localparam bit [4:0][3:0]	 XbarConnectivity = '{
 						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM
 						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32)
-						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 2: Data Sampler (DMA)
-						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 1: NPU (DMA)
+						      '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
+						      '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
 						      '{1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
 						      };
 
