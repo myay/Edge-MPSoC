@@ -39,7 +39,8 @@
 //   The last word of a job is padded with zeros and carries m_last_o.
 //
 // Pipeline: chunk -> registers (X, W[M], T banks) -> fire -> XNOR + popcount
-// (PC_PIPE stages) -> accumulate (+ threshold on the first chunk) -> pack.
+// (PC_PIPE stages) -> [WS: accumulator read] -> accumulate (+ threshold on
+// the first chunk) -> pack.
 // The threshold is subtracted when the accumulator starts (acc = popc - T),
 // so the binarization is just "acc > 0". Two threshold banks (alternating
 // per group) let the next group load its thresholds while the previous one is
@@ -326,6 +327,57 @@ module bnn_core #(
       assign side_out = side_q[PC_LAT-1];
    end
 
+   // =========================================================================
+   // ACCUMULATOR READ STAGE (WS only)
+   // WS has R accumulators per PE. Reading one of them (R:1 multiplexer),
+   // adding, comparing and writing back in one cycle limits the clock, so WS
+   // reads the accumulator one stage earlier into acc_rd_q. No forwarding is
+   // needed: two steps on the same accumulator are at least two cycles apart
+   // (at least one weight chunk and one input chunk lie between them, and a
+   // stall holds the whole pipeline), see assertion a_acc_gap.
+   // OS (one accumulator) has no extra stage.
+   // =========================================================================
+   localparam bit ACC_PIPE = WS;
+
+   side_t                   side_acc;          // step in the accumulate stage
+   logic [CW-1:0]           popc_acc [M];
+   logic signed [ACC_W-1:0] acc_old  [M];      // accumulator value before this step
+   logic signed [ACC_W-1:0] acc_q    [NACC][M];
+   logic signed [ACC_W-1:0] acc_new  [M];
+   logic [M-1:0]            out_bits;
+
+   if (ACC_PIPE) begin : g_acc_pipe
+      side_t                   side_q;
+      logic [CW-1:0]           popc_q [M];
+      logic signed [ACC_W-1:0] acc_rd_q [M];
+      always_ff @(posedge clk_i or negedge rst_ni) begin
+         if (!rst_ni)  side_q <= '0;
+         else if (en)  side_q <= side_out;
+      end
+      always_ff @(posedge clk_i) begin
+         if (en) begin
+            for (int i = 0; i < M; i++) begin
+               popc_q[i]   <= popc[i];
+               acc_rd_q[i] <= acc_q[side_out.acc][i];
+            end
+         end
+      end
+`ifndef SYNTHESIS
+      // the accumulator read in this cycle is not written in this cycle
+      a_acc_gap: assert property (@(posedge clk_i) disable iff (!rst_ni)
+         en && side_q.valid && side_out.valid |-> side_q.acc != side_out.acc);
+`endif
+      assign side_acc = side_q;
+      assign popc_acc = popc_q;
+      assign acc_old  = acc_rd_q;
+   end else begin : g_acc_direct
+      assign side_acc = side_out;
+      assign popc_acc = popc;
+      for (genvar i = 0; i < M; i++) begin : g_old
+         assign acc_old[i] = acc_q[side_out.acc][i];
+      end
+   end
+
    // Interlock bookkeeping: count first steps between trigger and accumulate
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -335,7 +387,7 @@ module bnn_core #(
          for (int b = 0; b < 2; b++) begin
             inflight_q[b] <= inflight_q[b]
                              + ((trig && trig_first && bank_q == b) ? 16'd1 : 16'd0)
-                             - ((side_out.valid && side_out.first && side_out.bank == b) ? 16'd1 : 16'd0);
+                             - ((side_acc.valid && side_acc.first && side_acc.bank == b) ? 16'd1 : 16'd0);
          end
       end
    end
@@ -343,22 +395,17 @@ module bnn_core #(
    // =========================================================================
    // ACCUMULATE + BINARIZE
    // =========================================================================
-   logic signed [ACC_W-1:0] acc_q  [NACC][M];
-   logic signed [ACC_W-1:0] acc_new [M];
-   logic [M-1:0]            out_bits;
-
    always_comb begin
       for (int i = 0; i < M; i++) begin
-         acc_new[i]  = (side_out.first ? -$signed(thr_q[side_out.bank][i])
-                                       : acc_q[side_out.acc][i])
-                       + $signed({1'b0, popc[i]});
+         acc_new[i]  = (side_acc.first ? -$signed(thr_q[side_acc.bank][i]) : acc_old[i])
+                       + $signed({1'b0, popc_acc[i]});
          out_bits[i] = (acc_new[i] > 0);
       end
    end
 
    always_ff @(posedge clk_i) begin
-      if (en && side_out.valid) begin
-         for (int i = 0; i < M; i++) acc_q[side_out.acc][i] <= acc_new[i];
+      if (en && side_acc.valid) begin
+         for (int i = 0; i < M; i++) acc_q[side_acc.acc][i] <= acc_new[i];
       end
    end
 
@@ -371,7 +418,7 @@ module bnn_core #(
    logic          push;
 
    assign pack_word = pack_q | (64'(out_bits) << (pcnt_q * M));
-   assign push      = en && side_out.valid && side_out.last;
+   assign push      = en && side_acc.valid && side_acc.last;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -388,13 +435,13 @@ module bnn_core #(
             m_last_o  <= 1'b0;
          end
          if (push) begin
-            if (pcnt_q == SW'(STEPS - 1) || side_out.final_step) begin
+            if (pcnt_q == SW'(STEPS - 1) || side_acc.final_step) begin
                m_data_o  <= pack_word;
                m_valid_o <= 1'b1;
-               m_last_o  <= side_out.final_step;
+               m_last_o  <= side_acc.final_step;
                pack_q    <= '0;
                pcnt_q    <= '0;
-               done_o    <= side_out.final_step;
+               done_o    <= side_acc.final_step;
             end else begin
                pack_q <= pack_word;
                pcnt_q <= pcnt_q + 1'b1;
