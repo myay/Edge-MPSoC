@@ -23,7 +23,10 @@ Analytical performance model of the BNN core in the SoC (traffic + compute).
    (a step is one compute cycle of all M units; at most one per cycle;
    Ww/Wx words and Dw/Dx descriptors of the weight and input stream).
 
-Usage:  bnn_model.py perf.csv            validation + what-if tables (markdown)
+Usage:  bnn_model.py perf.csv [variants.csv]   validation + what-if tables (markdown),
+        with variants.csv (run_bnn_perf.sh variants) also the measured variants
+4. variant(): the measured variants of the memory system and the core
+   (SPLIT, XBUF, WPRE, WBUF) with the core bound of the sequencer.
 """
 import csv
 import math
@@ -101,6 +104,49 @@ def cycles(df, m, n, variant, a):
     return max(words / bw, k["steps"]) + a * k["desc"], k
 
 
+def variant(df, m, n, sp=0, xb=0, wp=0, wb=0, a=3.04):
+    """Cycles per layer of a measured memory-system variant (perf_variants):
+    core bound (the sequencer takes one chunk per cycle from a stream, a
+    chunk needs w = N/64 bus words; without WPRE the M weights of a chunk are
+    loaded before its D inputs; WBUF delivers one row per cycle) against the
+    stream bound (words of the busiest read port), plus a * descriptors of
+    the busiest read DMA.  Returns cycles, core bound, port bound."""
+    k = layer(df, m, n)
+    c, cw, at = k["c"], n // 64, k["at"]
+    g = at // m
+    tc = math.ceil(16 * m / n)
+    core = port = desc = 0
+    for _a0 in range(0, ALPHA, at):
+        for d0 in range(0, DELTA, DT):
+            d = min(DT, DELTA - d0)
+            wblk = g * (tc + c * m) * cw
+            xall = d * c * cw
+            if df == "WS":
+                t = 0
+                for gi in range(g):
+                    for ci in range(c):
+                        wl = (tc * cw if ci == 0 else 0) + m * cw
+                        xi = d if (xb and gi > 0) else d * cw
+                        t += max(wl, xi) if wp else wl + xi
+                core += t
+                ww, wx = wblk, (xall if xb else g * xall)
+                nw, nx = g * c, (c if xb else g * c)
+            else:
+                if wb:
+                    t = c * cw + g * (tc + c * m) * cw + (d - 1) * (c * cw + g * (1 + c))
+                    ww = wblk
+                    nw = 1
+                else:
+                    t = d * (c * cw + wblk)
+                    ww = d * wblk
+                    nw = d
+                core += t
+                wx, nx = d * c * cw, d
+            port += max(ww, wx) if sp else ww + wx
+            desc += max(nw, nx) if sp else nw + nx
+    return max(core, port) + a * desc, core, port
+
+
 def main():
     rows = list(csv.DictReader(open(sys.argv[1])))
     a = fit(rows)
@@ -136,6 +182,18 @@ def main():
                 what = f"inputs {buf} B, read {n} bit/cycle"
             cells.append(f"{k['steps']}")
             print(f"| {df} | {m} | {n} | {base:.0f} | " + " | ".join(cells) + f" | {what} |")
+    if len(sys.argv) > 2:
+        print("\nMeasured variants (perf_variants CSV) against the model:\n")
+        print("| variant | dataflow | M | N | measured | model | core bound | port bound | error |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for r in csv.DictReader(open(sys.argv[2])):
+            v = r["variant"]
+            flags = dict(sp="split" in v, xb="xbuf" in v, wp="wpre" in v, wb="wbuf" in v)
+            df, m, n = r["dataflow"], int(r["M"]), int(r["N"])
+            mod, core, port = variant(df, m, n, a=a, **{f: int(x) for f, x in flags.items()})
+            meas = int(r["cycles"])
+            print(f"| {v} | {df} | {m} | {n} | {meas} | {mod:.0f} | {core} | {port} | "
+                  f"{(mod - meas) / meas * 100:+.1f} % |")
     print("\nShare of the traffic (base): weights / inputs\n")
     for df in ("OS", "WS"):
         k = layer(df, 8, 64)
