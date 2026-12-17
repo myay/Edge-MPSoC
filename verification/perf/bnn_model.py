@@ -15,8 +15,13 @@ Analytical performance model of the BNN core in the SoC (traffic + compute).
             reads again (OS: weight block, WS: inputs of the job): read once
             per job, then from the buffer; loading and computing overlap
      both   bw2 + buf
+     split  weights and inputs in two SRAMs, each with its own crossbar port
+            and read DMA (no interleaving): the two streams run in parallel
+     split_buf  split + buf
    For a variant:  cycles = max(words / bw, steps) + a * descriptors
-   (a step is one compute cycle of all M units; at most one per cycle).
+   split:          cycles = max(Ww + a*Dw, Wx + a*Dx, steps)
+   (a step is one compute cycle of all M units; at most one per cycle;
+   Ww/Wx words and Dw/Dx descriptors of the weight and input stream).
 
 Usage:  bnn_model.py perf.csv            validation + what-if tables (markdown)
 """
@@ -44,6 +49,7 @@ def layer(df, m, n):
     g = at // m
     jobs = 0
     words = words_once = desc = steps = 0
+    ww = wx = ww1 = wx1 = 0                       # per stream (split), 1 = once
     for _a0 in range(0, ALPHA, at):
         for d0 in range(0, DELTA, DT):
             d = min(DT, DELTA - d0)
@@ -52,14 +58,20 @@ def layer(df, m, n):
             xall = d * c * cw                     # inputs of the job, words
             steps += d * g * c
             words_once += wblk + xall
+            ww1 += wblk
+            wx1 += xall
             if df == "OS":                        # weight block again per column
                 words += d * (c * cw + wblk)
                 desc += 2 * d
+                ww += d * wblk
+                wx += d * c * cw
             else:                                 # inputs again per group
                 words += g * (wblk // g + xall)
                 desc += 2 * g * c
+                ww += wblk
+                wx += g * xall
     return dict(c=c, at=at, jobs=jobs, words=words, words_once=words_once,
-                desc=desc, steps=steps)
+                desc=desc, steps=steps, ww=ww, wx=wx, ww1=ww1, wx1=wx1)
 
 
 def fit(rows):
@@ -74,6 +86,15 @@ def fit(rows):
 
 def cycles(df, m, n, variant, a):
     k = layer(df, m, n)
+    if variant in ("split", "split_buf"):
+        ww, wx = k["ww"], k["wx"]
+        if variant == "split_buf":                # the re-read operand once
+            if df == "OS":
+                ww = k["ww1"]
+            else:
+                wx = k["wx1"]
+        half = k["desc"] / 2                      # one descriptor per stream each
+        return max(ww + a * half, wx + a * half, k["steps"]), k
     bw = 2 if variant in ("bw2", "both") else 1
     words = k["words_once"] if variant in ("buf", "both") else k["words"]
     # without buffer the core also cannot compute faster than it takes chunks
@@ -96,13 +117,13 @@ def main():
         print(f"| {df} | {m} | {n} | {meas} | {mod:.0f} | {err:+.1f} % |")
     print(f"\nlargest error {worst:.1f} %\n")
     print("What-if (cycles per layer, speed-up vs. the measured system):\n")
-    print("| dataflow | M | N | base | 2x bandwidth | operand buffer | both | buffer size |")
-    print("|---|---|---|---|---|---|---|---|")
+    print("| dataflow | M | N | base | 2x bandwidth | operand buffer | both | W/X split | split + buffer | compute bound | buffer size |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
     for df in ("OS", "WS"):
         for m, n in ((8, 64), (8, 128), (4, 64)):
             base, k = cycles(df, m, n, "base", a)
             cells = []
-            for v in ("bw2", "buf", "both"):
+            for v in ("bw2", "buf", "both", "split", "split_buf"):
                 cy, _ = cycles(df, m, n, v, a)
                 cells.append(f"{cy:.0f} ({base / cy:.1f}x)")
             g = k["at"] // m
@@ -113,7 +134,13 @@ def main():
             else:
                 buf = DT * k["c"] * n // 8
                 what = f"inputs {buf} B, read {n} bit/cycle"
+            cells.append(f"{k['steps']}")
             print(f"| {df} | {m} | {n} | {base:.0f} | " + " | ".join(cells) + f" | {what} |")
+    print("\nShare of the traffic (base): weights / inputs\n")
+    for df in ("OS", "WS"):
+        k = layer(df, 8, 64)
+        print(f"{df} M=8 N=64: weights {k['ww']} words ({100 * k['ww'] / k['words']:.1f} %), "
+              f"inputs {k['wx']} words ({100 * k['wx'] / k['words']:.1f} %)")
 
 
 if __name__ == "__main__":
