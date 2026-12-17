@@ -18,6 +18,7 @@ out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]
 | `bnn_popcount.sv` | popcount as a balanced adder tree, register after every `PC_PIPE` levels |
 | `bnn_desc_gen.sv` | read-DMA descriptor generator for a layer job (memory layout below) |
 | `bnn_gearbox.sv` | 64-bit stream words to `N`-bit chunks (`N` < 64: several chunks per word, `N` > 64: several words per chunk) |
+| `bnn_buf_mem.sv` | single-port buffer memory (operand buffers), behaves like an SRAM macro; ASIC: `asic/ihp130/sram/bnn_buf_mem_ihp.sv` (`RM_IHPSG13_1P_256x64`) |
 | `tb/tb_bnn_core.sv` | self-checking unit test (golden model, random layers, random gaps and back-pressure) |
 | `tb/run_tb.sh` | unit test over a grid of configurations |
 
@@ -31,8 +32,21 @@ out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]
 | `R` | WS: accumulators per PE = max. input columns per job | e.g. 64 |
 | `PC_PIPE` | popcount pipeline: register after every `PC_PIPE` adder levels | 0 (none), 1, 2, ... |
 | `BETA_MAX` | OS: input buffer, max. bits per neuron | e.g. 1024 |
+| `SPLIT` | inputs on their own stream `sx_*` (second read DMA, own SRAM); `s_*` then carries thresholds and weights | 0, 1 (`N` >= 64) |
+| `XBUF`, `XB_DEPTH` | WS: input buffer; the inputs of a job are read once (with group 0) and replayed for the other groups (`C * D <= XB_DEPTH`) | 0, 1; 256 |
+| `WBUF`, `WB_DEPTH` | OS: weight buffer, `M` lanes of `N` bits; the weight block is read once (with column 0), then one row per cycle: one step per cycle instead of one per `M` cycles (`G * (C + 1) <= WB_DEPTH`) | 0, 1; 256 |
+| `WPRE` | WS with `SPLIT`: weight prefetch; a weight loader fills a second weight register set while the units compute, swapped at the first input of the next chunk | 0, 1 |
 
-In the SoC they are set in `modules/npu_wrapper/npu_wrapper.sv` (`BnnM`, `BnnN`, `BnnDataflow`, `BnnR`, `BnnPcPipe`; `NpuCore = "STUB"` selects the old +1 placeholder).
+In the SoC they are set in `modules/soc_top/soc.sv` and passed through `modules/npu_wrapper/npu_wrapper.sv` (`BnnM`, `BnnN`, `BnnDataflow`, `BnnR`, `BnnPcPipe`, `BnnSplit`, `BnnXbuf`, `BnnWpre`, `BnnWbuf`; `NpuCore = "STUB"` selects the old +1 placeholder). `BnnSplit = 1` also adds the input SRAM (8 KB at `0x1001_0000`, crossbar target 4) and a second NPU master port with its own read DMA (crossbar 6 x 5).
+
+## Pipeline
+
+```
+chunk -> registers (X, W[M], T banks) -> fire -> XNOR + popcount (PC_PIPE stages)
+      -> [WS: accumulator read] -> accumulate (+ threshold on the first chunk) -> pack
+```
+
+WS keeps `R` accumulators per PE; reading one of them (`R`:1 multiplexer), adding, comparing and writing back in one cycle limited the clock (118 MHz instead of 143 MHz in the layout). The accumulator is therefore read one stage earlier. No forwarding is needed: two steps on the same accumulator are at least two cycles apart (assertion `a_acc_gap`).
 
 ## Data in memory and stream format
 
@@ -51,6 +65,7 @@ Weights, thresholds and inputs are stored **once** in the data SRAM. The descrip
 
 - OS reads the weight block once per input column, WS reads the inputs once per neuron group: the weight writes of the DAEBI analysis (OS vs. WS) appear on the SoC bus.
 - OS keeps one input column in the core (`BETA_MAX` bits, `C * N <= BETA_MAX`), as the input broadcast of DAEBI.
+- `SPLIT`: the same order, but the input chunks come on the second stream (the descriptor generator then runs twice, once for the weights, once for the inputs). `XBUF`: the inputs of groups 1..G-1 are not sent. `WBUF`: the weight block is sent for column 0 only.
 - With the generator all transfers must be whole 64-bit words (`N >= 64`). Without the generator (CPU programs one read transfer) any `N` from 16 works, with the stream already in this order in memory.
 - Output bits are packed into 64-bit words, LSB first; the last word of a job is padded with zeros and carries `last`.
 - The threshold initializes the accumulator (`acc = popcount - T` on the first chunk), so the binarization is just `acc > 0`. Two threshold banks (alternating per group) let the next group load while the previous one is still in the pipeline; an interlock stalls only if a bank is still in use.
@@ -72,11 +87,15 @@ A job: weight block and inputs in the data SRAM; set `C`, `G`, `D` and the two a
 ## Tests
 
 ```bash
-modules/bnn_core/tb/run_tb.sh                              # grid: OS/WS, M, N, PC_PIPE (52 configurations)
+modules/bnn_core/tb/run_tb.sh                              # grid: OS/WS, M, N, PC_PIPE, memory variants (102 configurations)
 modules/bnn_core/tb/run_tb.sh -GM=8 -GN=128 -GDATAFLOW=1   # one configuration
 ```
 
 - Every configuration runs 50 random layers (200 for the stress cases); all output bits are compared with the golden model, including padding bits and `last`.
 - Assertions (SVA): output data stable while not accepted, WS column limit, non-zero layer size.
-- Mutation check: with the threshold interlock disabled on purpose, the stress configuration (`M` = 1, `N` = 16, deepest popcount pipeline, no gaps) fails; the random configurations alone did not find it.
-- SoC level: `soc_tb` runs one layer through DMA, core and DMA (checked with OS and WS, `N` = 16, 64, 128).
+- Mutation checks (a test that never fails proves nothing), each change made on purpose must make the test fail:
+  - threshold interlock disabled: only the stress configuration (`M` = 1, `N` = 16, deepest popcount pipeline, no gaps) fails; the random configurations alone did not find it;
+  - WS accumulator read from the wrong stage; input buffer read pointer not restarted per group; weight loader interlock disabled; wrong threshold bank at the prefetch swap; weight buffer thresholds into the wrong bank; weight buffer reader not restarted per column.
+- Assertions also check the buffer sizes (`a_xbuf_depth`, `a_wbuf_depth`) and the accumulator gap (`a_acc_gap`).
+- SoC level: `soc_tb` runs one layer through DMA, core and DMA (checked with OS and WS, `N` = 16, 64, 128, and with `BnnSplit`, `BnnXbuf`, `BnnWpre`, `BnnWbuf`; e.g. `-GBnnDataflow=1 -GBnnSplit=1 -GBnnWpre=1` for the top module `soc_tb`).
+- Performance in the SoC: `verification/perf/run_bnn_perf.sh` (grid) and `run_bnn_perf.sh variants` (memory system and buffers).

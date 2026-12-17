@@ -20,6 +20,12 @@
 //     WS: for g: for c: (W part of group g for chunk c, with the thresholds
 //                        before c = 0) ; (X chunk c of all columns, D*CB)
 //
+//   STREAM = 1: only the weight descriptors (thresholds + weights), for the
+//   read DMA of the weight stream; STREAM = 2: only the input descriptors
+//   (second read DMA, SPLIT); STREAM = 0: both, in the order above.
+//   XBUF = 1 (WS, input buffer in the core): inputs only for group 0.
+//   WBUF = 1 (OS, weight buffer in the core): weight block only for column 0.
+//
 //   All transfers must be multiples of 8 bytes (the DMA is aligned):
 //   N >= 64, or M*N, C*N, D*N and the threshold part multiples of 64.
 // ============================================================================
@@ -27,7 +33,10 @@
 module bnn_desc_gen #(
    parameter int unsigned M        = 8,
    parameter int unsigned N        = 64,
-   parameter int unsigned DATAFLOW = 0
+   parameter int unsigned DATAFLOW = 0,
+   parameter int unsigned STREAM   = 0,   // 0 all, 1 weights only, 2 inputs only
+   parameter bit          XBUF     = 0,   // WS: inputs only with group 0
+   parameter bit          WBUF     = 0    // OS: weight block only with column 0
 ) (
    input  logic        clk_i,
    input  logic        rst_ni,
@@ -96,9 +105,25 @@ module bnn_desc_gen #(
       end
    end
 
+   // is the descriptor of the current state sent by this generator?
+   logic part_is_w, emit;
+   assign part_is_w = WS ? !part_q : part_q;
+   always_comb begin
+      unique case (STREAM)
+        1:       emit = part_is_w;
+        2:       emit = !part_is_w;
+        default: emit = 1'b1;
+      endcase
+      if (XBUF && WS && !part_is_w && i0_q != 0) emit = 1'b0;   // inputs from the buffer
+      if (WBUF && !WS && part_is_w && i0_q != 0) emit = 1'b0;   // weights from the buffer
+   end
+
+   logic adv;                    // go to the next state
+   assign adv = !emit || desc_ready_i;
+
    assign desc_addr_o  = addr;
    assign desc_len_o   = len[19:0];
-   assign desc_valid_o = active_q;
+   assign desc_valid_o = active_q && emit;
    assign busy_o       = active_q;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -114,7 +139,7 @@ module bnn_desc_gen #(
             i1_q     <= '0;
             part_q   <= 1'b0;
          end
-      end else if (desc_ready_i) begin
+      end else if (adv) begin
          part_q <= !part_q;
          if (part_q) begin
             if (!WS) begin

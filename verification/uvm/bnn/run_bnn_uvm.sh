@@ -25,7 +25,7 @@ run_one() {   # $@: -G options and plusargs
            +incdir+"${UVM_HOME}" +define+UVM_NO_DPI --top-module bnn_uvm_tb \
            --Mdir "${dir}/obj" "${gopts[@]}" \
            "${UVM_HOME}/uvm_pkg.sv" \
-           "${REPO}/modules/bnn_core/bnn_popcount.sv" "${REPO}/modules/bnn_core/bnn_gearbox.sv" \
+           "${REPO}/modules/bnn_core/bnn_popcount.sv" "${REPO}/modules/bnn_core/bnn_gearbox.sv" "${REPO}/modules/bnn_core/bnn_buf_mem.sv" \
            "${REPO}/modules/bnn_core/bnn_core.sv" \
            "${DIR}/bnn_if.sv" "${DIR}/bnn_pkg.sv" "${DIR}/bnn_uvm_tb.sv" > "${dir}/build.log" 2>&1; then
          echo "BUILD FAILED  ${name}  (${dir}/build.log)"; return 1
