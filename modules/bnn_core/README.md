@@ -43,10 +43,13 @@ In the SoC they are set in `modules/soc_top/soc.sv` and passed through `modules/
 
 ```
 chunk -> registers (X, W[M], T banks) -> fire -> XNOR + popcount (PC_PIPE stages)
-      -> [WS: accumulator read] -> accumulate (+ threshold on the first chunk) -> pack
+      -> [WS: accumulator read, -T] -> accumulate (OS: + threshold on the first chunk)
+      -> [WS: output register] -> pack
 ```
 
-WS keeps `R` accumulators per PE; reading one of them (`R`:1 multiplexer), adding, comparing and writing back in one cycle limited the clock (118 MHz instead of 143 MHz in the layout). The accumulator is therefore read one stage earlier. No forwarding is needed: two steps on the same accumulator are at least two cycles apart (assertion `a_acc_gap`).
+WS keeps `R` accumulators per PE; reading one of them (`R`:1 multiplexer), adding, comparing and writing back in one cycle limited the clock (118 MHz instead of 143 MHz in the layout). WS therefore has two more stages:
+- **accumulator read stage**: reads the accumulator of the step one stage earlier, together with the start value `-T` on the first chunk (the threshold bank stays protected by the interlock until the accumulate stage). No forwarding is needed: two steps on the same accumulator are at least two cycles apart (assertion `a_acc_gap`).
+- **output register**: the output bits are registered before the packer, so adder, comparison and the packer shift are not in one cycle (with only the read stage, the layout reached 126 MHz; this was the next critical path).
 
 ## Data in memory and stream format
 
