@@ -119,7 +119,9 @@ add_pdn_connect -grid sram -layers {Metal4 TopMetal2}
 #   down: to the Metal4 power pins of the macro
 #   up:   to the vertical TopMetal1 stripes of the core grid (about 9 per net
 #         cross each macro)
-define_pdn_grid -name fifo_sram -macro -cells RM_IHPSG13_2P_64x32_c2 \
+# The BNN buffer macros (RM_IHPSG13_1P_256x64, 784 x 119 um: VDD! pins only
+# 39 um, VDDARRAY! 73 um high) get the same grid.
+define_pdn_grid -name fifo_sram -macro -cells {RM_IHPSG13_2P_64x32_c2 RM_IHPSG13_1P_256x64_c2_bm_bist} \
    -voltage_domains CORE
 add_pdn_stripe -grid fifo_sram -layer Metal5 -width 2.0 -pitch 15.0 -offset 3.0
 add_pdn_connect -grid fifo_sram -layers {Metal4 Metal5}

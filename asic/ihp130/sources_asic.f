@@ -167,6 +167,8 @@ dma/axi_dma_rd.sv
 dma/axi_dma_wr.sv
 ../../modules/bnn_core/bnn_popcount.sv
 ../../modules/bnn_core/bnn_gearbox.sv
+// IHP SRAM macros instead of ../../modules/bnn_core/bnn_buf_mem.sv
+sram/bnn_buf_mem_ihp.sv
 ../../modules/bnn_core/bnn_desc_gen.sv
 ../../modules/bnn_core/bnn_core.sv
 ../../modules/npu_wrapper/npu_wrapper.sv 
