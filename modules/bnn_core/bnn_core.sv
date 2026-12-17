@@ -219,10 +219,13 @@ module bnn_core #(
    logic [N-1:0]       w_q    [M];
    logic [ACC_W-1:0]   thr_q  [2][M];
 
-   // Threshold interlock: first steps in flight per bank
+   // Threshold interlock: first steps in flight per bank. bank_busy_q[b] is
+   // (inflight_q[b] != 0), registered, so the ready path has no compare.
+   // WPRE never enters PH_THR (the weight loader checks the bank instead).
    logic [15:0]  inflight_q [2];
+   logic [1:0]   bank_busy_q;
    logic         thr_block;
-   assign thr_block = (phase_q == PH_THR) && (k_q == 0) && (inflight_q[!bank_q] != 0);
+   assign thr_block = !WPRE && (phase_q == PH_THR) && (k_q == 0) && bank_busy_q[!bank_q];
 
    logic take;
    // WPRE: the first input of a chunk needs the prefetched weights
@@ -344,7 +347,7 @@ module bnn_core #(
    logic          wl_take, wl_block, swap;
 
    assign swap     = WPRE && take && (k_q == 0);            // first input of a chunk
-   assign wl_block = wl_thr_q && (wl_k_q == 0) && (inflight_q[!wl_bank_q] != 0);
+   assign wl_block = wl_thr_q && (wl_k_q == 0) && bank_busy_q[!wl_bank_q];
    assign wl_ready = WPRE && !wfull_q && !wl_block;
    assign wl_take  = wl_ready && gw_valid;
 
@@ -669,11 +672,13 @@ module bnn_core #(
    } side_t;
 
    side_t side_in, side_out;
+   side_t side_pre;                         // one stage before side_out (PC_LAT > 0)
    assign side_in = '{valid: fire_q, first: f_first_q, last: f_last_q,
                       final_step: f_final_q, bank: f_bank_q, acc: f_acc_q};
 
    if (PC_LAT == 0) begin : g_side_comb
       assign side_out = side_in;
+      assign side_pre = '0;
    end else begin : g_side_pipe
       side_t side_q [PC_LAT];
       always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -685,6 +690,11 @@ module bnn_core #(
          end
       end
       assign side_out = side_q[PC_LAT-1];
+      if (PC_LAT == 1) begin : g_pre_in
+         assign side_pre = side_in;
+      end else begin : g_pre_q
+         assign side_pre = side_q[PC_LAT-2];
+      end
    end
 
    // =========================================================================
@@ -695,6 +705,10 @@ module bnn_core #(
    // needed: two steps on the same accumulator are at least two cycles apart
    // (at least one weight chunk and one input chunk lie between them, and a
    // stall holds the whole pipeline), see assertion a_acc_gap.
+   // The read select is a one-hot vector rd_oh, decoded and registered one
+   // stage earlier: one select bit drives only M * ACC_W AND gates (a binary
+   // select drives the whole R:1 multiplexer tree). The write enables use the
+   // same one-hot, one stage later (wr_oh).
    // OS (one accumulator) has no extra stage.
    // =========================================================================
    localparam bit ACC_PIPE = WS;
@@ -705,14 +719,43 @@ module bnn_core #(
    logic signed [ACC_W-1:0] acc_q    [NACC][M];
    logic signed [ACC_W-1:0] acc_new  [M];
    logic [M-1:0]            out_bits;
+   logic [NACC-1:0]         wr_oh;             // accumulator written (one-hot)
 
    if (ACC_PIPE) begin : g_acc_pipe
       side_t                   side_q;
       logic [CW-1:0]           popc_q [M];
       logic signed [ACC_W-1:0] acc_rd_q [M];
+      logic [NACC-1:0]         rd_oh, wr_oh_q;
+      logic signed [ACC_W-1:0] rd_val [M];
+
+      if (PC_LAT == 0) begin : g_oh_comb
+         assign rd_oh = NACC'(1) << side_out.acc;
+      end else begin : g_oh_reg
+         logic [NACC-1:0] rd_oh_q;
+         always_ff @(posedge clk_i or negedge rst_ni) begin
+            if (!rst_ni)  rd_oh_q <= NACC'(1);      // side_out.acc = 0 after reset
+            else if (en)  rd_oh_q <= NACC'(1) << side_pre.acc;
+         end
+         assign rd_oh = rd_oh_q;
+      end
+
+      // R:1 multiplexer as AND-OR with the one-hot select
+      always_comb begin
+         for (int i = 0; i < M; i++) begin
+            rd_val[i] = '0;
+            for (int r = 0; r < NACC; r++)
+               rd_val[i] = rd_val[i] | (acc_q[r][i] & {ACC_W{rd_oh[r]}});
+         end
+      end
+
       always_ff @(posedge clk_i or negedge rst_ni) begin
-         if (!rst_ni)  side_q <= '0;
-         else if (en)  side_q <= side_out;
+         if (!rst_ni) begin
+            side_q  <= '0;
+            wr_oh_q <= NACC'(1);
+         end else if (en) begin
+            side_q  <= side_out;
+            wr_oh_q <= rd_oh;
+         end
       end
       always_ff @(posedge clk_i) begin
          if (en) begin
@@ -721,7 +764,7 @@ module bnn_core #(
                // start value of the step: -T on the first chunk (the bank
                // stays protected by the interlock until the accumulate stage)
                acc_rd_q[i] <= side_out.first ? -$signed(thr_q[side_out.bank][i])
-                                             : acc_q[side_out.acc][i];
+                                             : rd_val[i];
             end
          end
       end
@@ -729,31 +772,49 @@ module bnn_core #(
       // the accumulator read in this cycle is not written in this cycle
       a_acc_gap: assert property (@(posedge clk_i) disable iff (!rst_ni)
          en && side_q.valid && side_out.valid |-> side_q.acc != side_out.acc);
+      // the one-hot selects match the step indices
+      a_rd_oh: assert property (@(posedge clk_i) disable iff (!rst_ni)
+         side_out.valid |-> rd_oh == (NACC'(1) << side_out.acc));
+      a_wr_oh: assert property (@(posedge clk_i) disable iff (!rst_ni)
+         side_q.valid |-> wr_oh_q == (NACC'(1) << side_q.acc));
 `endif
       assign side_acc = side_q;
       assign popc_acc = popc_q;
       assign acc_old  = acc_rd_q;
+      assign wr_oh    = wr_oh_q;
    end else begin : g_acc_direct
       assign side_acc = side_out;
       assign popc_acc = popc;
+      assign wr_oh    = NACC'(1) << side_out.acc;
       for (genvar i = 0; i < M; i++) begin : g_old
          assign acc_old[i] = acc_q[side_out.acc][i];
       end
    end
 
    // Interlock bookkeeping: count first steps between trigger and accumulate
+   logic [15:0] inflight_d [2];
+   always_comb begin
+      for (int b = 0; b < 2; b++)
+         inflight_d[b] = inflight_q[b]
+                         + ((trig && trig_first && fire_bank == b) ? 16'd1 : 16'd0)
+                         - ((side_acc.valid && side_acc.first && side_acc.bank == b) ? 16'd1 : 16'd0);
+   end
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
          inflight_q[0] <= '0;
          inflight_q[1] <= '0;
+         bank_busy_q   <= '0;
       end else if (en) begin
          for (int b = 0; b < 2; b++) begin
-            inflight_q[b] <= inflight_q[b]
-                             + ((trig && trig_first && fire_bank == b) ? 16'd1 : 16'd0)
-                             - ((side_acc.valid && side_acc.first && side_acc.bank == b) ? 16'd1 : 16'd0);
+            inflight_q[b] <= inflight_d[b];
+            bank_busy_q[b] <= (inflight_d[b] != 0);
          end
       end
    end
+`ifndef SYNTHESIS
+   a_busy: assert property (@(posedge clk_i) disable iff (!rst_ni)
+      bank_busy_q == {inflight_q[1] != 0, inflight_q[0] != 0});
+`endif
 
    // =========================================================================
    // ACCUMULATE + BINARIZE
@@ -769,7 +830,8 @@ module bnn_core #(
 
    always_ff @(posedge clk_i) begin
       if (en && side_acc.valid) begin
-         for (int i = 0; i < M; i++) acc_q[side_acc.acc][i] <= acc_new[i];
+         for (int r = 0; r < NACC; r++)
+            if (wr_oh[r]) for (int i = 0; i < M; i++) acc_q[r][i] <= acc_new[i];
       end
    end
 

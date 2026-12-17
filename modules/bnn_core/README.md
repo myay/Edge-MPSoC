@@ -50,6 +50,8 @@ chunk -> registers (X, W[M], T banks) -> fire -> XNOR + popcount (PC_PIPE stages
 WS keeps `R` accumulators per PE; reading one of them (`R`:1 multiplexer), adding, comparing and writing back in one cycle limited the clock (118 MHz instead of 143 MHz in the layout). WS therefore has two more stages:
 - **accumulator read stage**: reads the accumulator of the step one stage earlier, together with the start value `-T` on the first chunk (the threshold bank stays protected by the interlock until the accumulate stage). No forwarding is needed: two steps on the same accumulator are at least two cycles apart (assertion `a_acc_gap`).
 - **output register**: the output bits are registered before the packer, so adder, comparison and the packer shift are not in one cycle (with only the read stage, the layout reached 126 MHz; this was the next critical path).
+- **one-hot accumulator select**: the index of the accumulator is decoded one stage earlier and registered as a one-hot vector (`R` bits). The `R`:1 multiplexer is then an AND-OR: one select bit drives only `M * ACC_W` gates. With a binary index, the buffer tree of the select bits alone took about 4.7 ns (layout: 131-137 MHz). The write enables of the accumulators use the same vector one stage later (assertions `a_rd_oh`, `a_wr_oh`).
+- **registered bank flags**: the interlock flag "threshold bank still in use" (`inflight != 0`) is a register, computed from the next counter value, so the ready path (ready -> take -> load enable of all weight registers) has no comparison (with `WPRE` this path limited the layout to 120 MHz; assertion `a_busy`). With `WPRE` the sequencer never loads thresholds, so its interlock is off; the weight loader checks the bank instead.
 
 ## Data in memory and stream format
 
@@ -98,7 +100,7 @@ modules/bnn_core/tb/run_tb.sh -GM=8 -GN=128 -GDATAFLOW=1   # one configuration
 - Assertions (SVA): output data stable while not accepted, WS column limit, non-zero layer size.
 - Mutation checks (a test that never fails proves nothing), each change made on purpose must make the test fail:
   - threshold interlock disabled: only the stress configuration (`M` = 1, `N` = 16, deepest popcount pipeline, no gaps) fails; the random configurations alone did not find it;
-  - WS accumulator read from the wrong stage; input buffer read pointer not restarted per group; weight loader interlock disabled; wrong threshold bank at the prefetch swap; weight buffer thresholds into the wrong bank; weight buffer reader not restarted per column.
-- Assertions also check the buffer sizes (`a_xbuf_depth`, `a_wbuf_depth`) and the accumulator gap (`a_acc_gap`).
+  - WS accumulator read from the wrong stage; input buffer read pointer not restarted per group; weight loader interlock disabled; wrong threshold bank at the prefetch swap; weight buffer thresholds into the wrong bank; weight buffer reader not restarted per column; threshold interlock or weight loader interlock without the bank flag; one-hot read or write select one stage off.
+- Assertions also check the buffer sizes (`a_xbuf_depth`, `a_wbuf_depth`), the accumulator gap (`a_acc_gap`), the one-hot selects (`a_rd_oh`, `a_wr_oh`) and the bank flags (`a_busy`).
 - SoC level: `soc_tb` runs one layer through DMA, core and DMA (checked with OS and WS, `N` = 16, 64, 128, and with `BnnSplit`, `BnnXbuf`, `BnnWpre`, `BnnWbuf`; e.g. `-GBnnDataflow=1 -GBnnSplit=1 -GBnnWpre=1` for the top module `soc_tb`).
 - Performance in the SoC: `verification/perf/run_bnn_perf.sh` (grid) and `run_bnn_perf.sh variants` (memory system and buffers).
