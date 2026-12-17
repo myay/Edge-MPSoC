@@ -22,7 +22,14 @@
 //   data comes from); the data values do not change the timing.
 //
 //   Result: one line "PERF,..." (CSV) at the end.
-//   Parameters (Verilator -G): M, N, DATAFLOW; plusargs: +ALPHA= +BETA= +DELTA= +DT=
+//   Memory system variants (same tiling, so only the memory system differs):
+//     SPLIT = 1  weight block in the data SRAM, inputs and results in the
+//                input SRAM, second read DMA on its own crossbar port
+//     XBUF  = 1  WS: input buffer in the core (inputs read once per job)
+//     WPRE  = 1  WS + SPLIT: weight prefetch in the core
+//     WBUF  = 1  OS: weight buffer in the core (weight block read once per job)
+//   sram_rd counts the read beats of both SRAMs.
+//   Parameters (Verilator -G): M, N, DATAFLOW, SPLIT, XBUF; plusargs: +ALPHA= +BETA= +DELTA= +DT=
 // ============================================================================
 
 `timescale 1ns/1ps
@@ -31,7 +38,11 @@ module bnn_perf_tb #(
    parameter int unsigned M        = 8,
    parameter int unsigned N        = 64,
    parameter int unsigned DATAFLOW = 0,
-   parameter int unsigned R        = 64
+   parameter int unsigned R        = 64,
+   parameter bit          SPLIT    = 0,
+   parameter bit          XBUF     = 0,
+   parameter bit          WPRE     = 0,
+   parameter bit          WBUF     = 0
 );
 
    logic clk = 0, rst_n = 0;
@@ -42,7 +53,7 @@ module bnn_perf_tb #(
    logic [1:0] spi_mode;
    logic spi_sdo0, spi_sdo1, spi_sdo2, spi_sdo3;
 
-   soc #(.BnnM(M), .BnnN(N), .BnnDataflow(DATAFLOW), .BnnR(R)) i_soc (
+   soc #(.BnnM(M), .BnnN(N), .BnnDataflow(DATAFLOW), .BnnR(R), .BnnSplit(SPLIT), .BnnXbuf(XBUF), .BnnWpre(WPRE), .BnnWbuf(WBUF)) i_soc (
       .clk_i (clk), .rst_ni (rst_n), .test_mode_i (1'b0),
       .spi_sclk_i (spi_sclk), .spi_cs_i (spi_cs), .spi_mode_o (spi_mode),
       .spi_sdi0_i (1'b0), .spi_sdi1_i (1'b0), .spi_sdi2_i (1'b0), .spi_sdi3_i (1'b0),
@@ -52,6 +63,7 @@ module bnn_perf_tb #(
    // -------------------------------------------------------------------------
    // Counters (active while in_job)
    // -------------------------------------------------------------------------
+   localparam int unsigned NMST = SPLIT ? 5 : 4;   // input SRAM = target 4
    bit     in_job = 0;
    longint cyc = 0, fire = 0, starve = 0, outstall = 0, interlock = 0;
    longint sram_rd = 0, sram_wr = 0, npu_rd = 0;
@@ -64,6 +76,10 @@ module bnn_perf_tb #(
       else if (!i_soc.i_npu_top.g_bnn.i_bnn_core.ch_valid && i_soc.i_npu_top.g_bnn.i_bnn_core.busy_q) starve++;
       if (i_soc.mst_resps[3].r_valid && i_soc.mst_reqs[3].r_ready) sram_rd++;
       if (i_soc.mst_reqs[3].w_valid  && i_soc.mst_resps[3].w_ready) sram_wr++;
+      if (SPLIT) begin
+         if (i_soc.mst_resps[NMST-1].r_valid && i_soc.mst_reqs[NMST-1].r_ready) sram_rd++;
+         if (i_soc.mst_reqs[NMST-1].w_valid  && i_soc.mst_resps[NMST-1].w_ready) sram_wr++;
+      end
       if (i_soc.i_npu_top.mst_resp_i.r_valid && i_soc.i_npu_top.mst_req_o.r_ready) npu_rd++;
    end
 
@@ -79,6 +95,7 @@ module bnn_perf_tb #(
       int unsigned C, TC, CB, at, G, wbytes, xbytes, obytes, jobs = 0, cols;
       longint t0, cyc_total;
       logic [31:0] waddr, xaddr, oaddr;
+      string variant;
 
       void'($value$plusargs("ALPHA=%d", alpha));
       void'($value$plusargs("BETA=%d", beta));
@@ -104,7 +121,7 @@ module bnn_perf_tb #(
          $finish;
       end
       waddr = 32'h1000_0000;
-      xaddr = waddr + wbytes;
+      xaddr = SPLIT ? 32'h1001_0000 : waddr + wbytes;
       oaddr = xaddr + xbytes;
 
       repeat (5) @(posedge clk);
@@ -136,8 +153,14 @@ module bnn_perf_tb #(
            jobs++;
         end
 
-      $display("PERF_HDR,dataflow,M,N,C,tile_neurons,tile_cols,jobs,cycles,cycles_with_setup,fire,starve,outstall,interlock,sram_rd,sram_wr,npu_rd,pe_util,sram_util");
-      $display("PERF,%s,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0.3f,%0.3f",
+      variant = (!SPLIT && !XBUF) ? "base" : "";
+      if (SPLIT) variant = "split";
+      if (XBUF)  variant = (variant == "") ? "xbuf" : {variant, "+xbuf"};
+      if (WPRE)  variant = {variant, "+wpre"};
+      if (WBUF)  variant = (variant == "base") ? "wbuf" : {variant, "+wbuf"};
+      $display("PERF_HDR,variant,dataflow,M,N,C,tile_neurons,tile_cols,jobs,cycles,cycles_with_setup,fire,starve,outstall,interlock,sram_rd,sram_wr,npu_rd,pe_util,sram_util");
+      $display("PERF,%s,%s,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0.3f,%0.3f",
+               variant,
                DATAFLOW ? "WS" : "OS", M, N, C, at, dt, jobs, cyc, cyc_total, fire, starve, outstall, interlock,
                sram_rd, sram_wr, npu_rd, real'(fire) / cyc, real'(sram_rd + sram_wr) / cyc);
       $finish;

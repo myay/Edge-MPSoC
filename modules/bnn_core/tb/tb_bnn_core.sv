@@ -9,7 +9,10 @@
 //
 //   Parameters can be set from the command line (Verilator -G...):
 //     M, N, DATAFLOW (0 OS, 1 WS), R, PC_PIPE, JOBS, MAXC, MAXG, MAXD,
-//     P_VALID, P_READY (percent)
+//     P_VALID, P_READY (percent), SPLIT (inputs on a second stream),
+//     XBUF, XB_DEPTH (WS input buffer: inputs sent with group 0 only),
+//     WPRE (WS + SPLIT: weight prefetch), WBUF, WB_DEPTH (OS weight buffer:
+//     weight block sent with column 0 only)
 // ============================================================================
 
 `timescale 1ns/1ps
@@ -26,7 +29,13 @@ module tb_bnn_core #(
    parameter int unsigned MAXG     = 4,
    parameter int unsigned MAXD     = 8,
    parameter int unsigned P_VALID  = 80,
-   parameter int unsigned P_READY  = 70
+   parameter int unsigned P_READY  = 70,
+   parameter bit          SPLIT    = 0,
+   parameter bit          XBUF     = 0,
+   parameter int unsigned XB_DEPTH = 256,
+   parameter bit          WPRE     = 0,
+   parameter bit          WBUF     = 0,
+   parameter int unsigned WB_DEPTH = 256
 );
 
    localparam bit WS = (DATAFLOW == 1);
@@ -36,13 +45,17 @@ module tb_bnn_core #(
 
    logic [15:0] cfg_c, cfg_g, cfg_d;
    logic [63:0] s_data;  logic s_valid, s_ready;
+   logic [63:0] sx_data; logic sx_valid, sx_ready;
    logic [63:0] m_data;  logic m_valid, m_ready, m_last;
    logic        busy, done;
 
-   bnn_core #(.M(M), .N(N), .DATAFLOW(DATAFLOW), .R(R), .PC_PIPE(PC_PIPE), .BETA_MAX(BETA_MAX)) dut (
+   bnn_core #(.M(M), .N(N), .DATAFLOW(DATAFLOW), .R(R), .PC_PIPE(PC_PIPE), .BETA_MAX(BETA_MAX),
+              .SPLIT(SPLIT), .XBUF(XBUF), .XB_DEPTH(XB_DEPTH), .WPRE(WPRE),
+              .WBUF(WBUF), .WB_DEPTH(WB_DEPTH)) dut (
       .clk_i (clk), .rst_ni (rst_n),
       .cfg_chunks_i (cfg_c), .cfg_groups_i (cfg_g), .cfg_cols_i (cfg_d),
       .s_data_i (s_data), .s_valid_i (s_valid), .s_ready_o (s_ready),
+      .sx_data_i (sx_data), .sx_valid_i (sx_valid), .sx_ready_o (sx_ready),
       .m_data_o (m_data), .m_valid_o (m_valid), .m_ready_i (m_ready), .m_last_o (m_last),
       .busy_o (busy), .done_o (done)
    );
@@ -56,7 +69,8 @@ module tb_bnn_core #(
    chunk_t  x [][];      // x[column][chunk]
    int      t [];        // threshold per neuron (on the popcount)
    chunk_t  chunks [$];  // input stream in chunks
-   logic [63:0] words [$];
+   chunk_t  xchunks [$]; // SPLIT: input chunks (second stream)
+   logic [63:0] words [$], xwords [$];
    bit      exp_bits [$];
    int      errors = 0, checked_bits = 0;
    longint  cycles_busy = 0;
@@ -83,6 +97,26 @@ module tb_bnn_core #(
       return cnt > t[a];
    endfunction
 
+   // an input chunk: on the second stream (SPLIT), not at all (XBUF, group > 0)
+   task automatic push_x(chunk_t c, int g);
+      if (XBUF && g > 0) return;
+      if (SPLIT) xchunks.push_back(c);
+      else       chunks.push_back(c);
+   endtask
+
+   function automatic void to_words(ref chunk_t cq [$], ref logic [63:0] wq [$]);
+      wq.delete();
+      if (N < 64) begin
+         for (int k = 0; k < cq.size(); k += 64 / N) begin
+            logic [63:0] wd = '0;
+            for (int j = 0; j < 64 / N && k + j < cq.size(); j++) wd[j*N +: N] = cq[k+j];
+            wq.push_back(wd);
+         end
+      end else begin
+         foreach (cq[k]) for (int j = 0; j < N / 64; j++) wq.push_back(cq[k][j*64 +: 64]);
+      end
+   endfunction
+
    task automatic build_job(int C, int G, int D);
       int A = G * M;
       w = new[A];  x = new[D];  t = new[A];
@@ -95,14 +129,16 @@ module tb_bnn_core #(
          x[d] = new[C];
          foreach (x[d][c]) x[d][c] = rand_chunk();
       end
-      chunks.delete();  exp_bits.delete();  words.delete();
+      chunks.delete();  xchunks.delete();  exp_bits.delete();
       if (!WS) begin
          for (int d = 0; d < D; d++) begin
-            for (int c = 0; c < C; c++) chunks.push_back(x[d][c]);
+            for (int c = 0; c < C; c++) push_x(x[d][c], 0);
             for (int g = 0; g < G; g++) begin
-               push_thr(g*M);
-               for (int c = 0; c < C; c++)
-                 for (int i = 0; i < M; i++) chunks.push_back(w[g*M+i][c]);
+               if (!WBUF || d == 0) begin          // WBUF: weight block with column 0 only
+                  push_thr(g*M);
+                  for (int c = 0; c < C; c++)
+                    for (int i = 0; i < M; i++) chunks.push_back(w[g*M+i][c]);
+               end
                for (int i = 0; i < M; i++) exp_bits.push_back(golden(g*M+i, d, C));
             end
          end
@@ -111,22 +147,15 @@ module tb_bnn_core #(
             push_thr(g*M);
             for (int c = 0; c < C; c++) begin
                for (int i = 0; i < M; i++) chunks.push_back(w[g*M+i][c]);
-               for (int d = 0; d < D; d++) chunks.push_back(x[d][c]);
+               for (int d = 0; d < D; d++) push_x(x[d][c], g);
             end
             for (int d = 0; d < D; d++)
               for (int i = 0; i < M; i++) exp_bits.push_back(golden(g*M+i, d, C));
          end
       end
       // chunks -> 64-bit words (last word padded)
-      if (N < 64) begin
-         for (int k = 0; k < chunks.size(); k += 64 / N) begin
-            logic [63:0] wd = '0;
-            for (int j = 0; j < 64 / N && k + j < chunks.size(); j++) wd[j*N +: N] = chunks[k+j];
-            words.push_back(wd);
-         end
-      end else begin
-         foreach (chunks[k]) for (int j = 0; j < N / 64; j++) words.push_back(chunks[k][j*64 +: 64]);
-      end
+      to_words(chunks, words);
+      to_words(xchunks, xwords);
    endtask
 
    // ------------------------------------------------------------------------
@@ -165,6 +194,7 @@ module tb_bnn_core #(
    initial begin
       int C, G, D;
       s_valid = 0;  s_data = '0;  m_ready = 0;
+      sx_valid = 0;  sx_data = '0;
       cfg_c = 1;  cfg_g = 1;  cfg_d = 1;
       repeat (5) @(posedge clk);
       rst_n = 1;
@@ -172,6 +202,8 @@ module tb_bnn_core #(
          C = 1 + $urandom % ((WS || MAXC * N <= BETA_MAX) ? MAXC : BETA_MAX / N);
          G = 1 + $urandom % MAXG;
          D = 1 + $urandom % (WS ? ((MAXD < R) ? MAXD : R) : MAXD);
+         if (XBUF) while (C * D > XB_DEPTH) D--;              // inputs fit into the buffer
+         if (WBUF) while (G * (C + 1) > WB_DEPTH) G--;        // weight block fits into the buffer
          if (job == 0) begin C = 1; G = 1; D = 1; end            // smallest job
          build_job(C, G, D);
          cfg_c = 16'(C);  cfg_g = 16'(G);  cfg_d = 16'(D);
@@ -179,13 +211,22 @@ module tb_bnn_core #(
          // drive on the falling edge: valid/data/ready are stable until the
          // rising edge where the handshake happens (no race with the DUT)
          @(negedge clk);
-         foreach (words[k]) begin
-            while (($urandom % 100) >= P_VALID) @(negedge clk);
-            s_valid = 1;  s_data = words[k];
-            while (!s_ready) @(negedge clk);
-            @(negedge clk);
-            s_valid = 0;
-         end
+         fork
+            foreach (words[k]) begin
+               while (($urandom % 100) >= P_VALID) @(negedge clk);
+               s_valid = 1;  s_data = words[k];
+               while (!s_ready) @(negedge clk);
+               @(negedge clk);
+               s_valid = 0;
+            end
+            foreach (xwords[k]) begin
+               while (($urandom % 100) >= P_VALID) @(negedge clk);
+               sx_valid = 1;  sx_data = xwords[k];
+               while (!sx_ready) @(negedge clk);
+               @(negedge clk);
+               sx_valid = 0;
+            end
+         join
          fork
             begin wait (job_done_seen); end
             begin repeat (20000) @(posedge clk); $display("ERROR: job %0d timeout", job); errors++; end
@@ -197,8 +238,8 @@ module tb_bnn_core #(
          end
          @(posedge clk);
       end
-      $display("bnn_core M=%0d N=%0d %s R=%0d PC_PIPE=%0d: %0d jobs, %0d output bits checked, %0d busy cycles",
-               M, N, WS ? "WS" : "OS", R, PC_PIPE, JOBS, checked_bits, cycles_busy);
+      $display("bnn_core M=%0d N=%0d %s R=%0d PC_PIPE=%0d SPLIT=%0d XBUF=%0d WPRE=%0d WBUF=%0d: %0d jobs, %0d output bits checked, %0d busy cycles",
+               M, N, WS ? "WS" : "OS", R, PC_PIPE, SPLIT, XBUF, WPRE, WBUF, JOBS, checked_bits, cycles_busy);
       if (errors == 0) $display("PASS");
       else             $display("FAIL: %0d errors", errors);
       $finish;

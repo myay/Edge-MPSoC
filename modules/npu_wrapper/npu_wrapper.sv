@@ -13,6 +13,13 @@
 //   - Data path: RDMA -> NPU core -> WDMA -> memory
 //     NpuCore = "BNN":  bnn_core (modules/bnn_core), parameters Bnn*
 //     NpuCore = "STUB": placeholder, +1 on each 32-bit word
+//   - BnnSplit = 1: a second read DMA with its own AXI master port (mst2_*)
+//     reads the inputs of a BNN job (from their own SRAM); the first read DMA
+//     reads thresholds and weights; the write DMA stays on the first port.
+//     BnnSplit = 0: mst2_* unused (tied to 0).
+//   - BnnXbuf = 1 (WS): input buffer in the BNN core (inputs read once per job)
+//   - BnnWpre = 1 (WS, BnnSplit): weight prefetch in the BNN core
+//   - BnnWbuf = 1 (OS): weight buffer in the BNN core (M lanes, weights read once per job)
 //   - Debug prints (simulation): only with DEBUG_PRINT defined
 //     (run_soc_tb.sh 'debug'); the error monitor runs whenever SYNTHESIS is not set
 // ============================================================================
@@ -30,6 +37,12 @@ module npu_wrapper #(
                      parameter int unsigned BnnDataflow = 0,      // 0 OS, 1 WS
                      parameter int unsigned BnnR        = 64,     // WS accumulators per unit
                      parameter int unsigned BnnPcPipe   = 2,      // popcount pipeline
+                     parameter bit          BnnSplit    = 0,      // second read DMA + port for the inputs
+                     parameter bit          BnnXbuf     = 0,      // WS: input buffer in the core
+                     parameter int unsigned BnnXbDepth  = 256,    // input buffer depth (chunks)
+                     parameter bit          BnnWpre     = 0,      // WS + split: weight prefetch
+                     parameter bit          BnnWbuf     = 0,      // OS: weight buffer in the core
+                     parameter int unsigned BnnWbDepth  = 256,    // weight buffer depth (rows)
                      parameter		    type axi_cfg_req_t = logic,
                      parameter		    type axi_cfg_resp_t = logic,
                      parameter		    type axi_data_req_t = logic,
@@ -50,7 +63,11 @@ module npu_wrapper #(
                         // =========================================================================
 
                         output	    axi_data_req_t mst_req_o,
-                        input	    axi_data_resp_t mst_resp_i
+                        input	    axi_data_resp_t mst_resp_i,
+
+                        // second data master (BnnSplit = 1): read DMA of the inputs
+                        output	    axi_data_req_t mst2_req_o,
+                        input	    axi_data_resp_t mst2_resp_i
                         );
 
    // =========================================================================
@@ -269,6 +286,13 @@ module npu_wrapper #(
    logic        bnn_done;
    logic [15:0] bnn_jobs_q;
 
+   // second input stream (BnnSplit): read DMA 2 -> core
+   logic [63:0] x_core_data;
+   logic        x_core_valid, x_core_ready;
+   logic [31:0] genx_desc_addr;
+   logic [19:0] genx_desc_len;
+   logic        genx_desc_valid, genx_desc_ready, genx_busy;
+
    if (NpuCore == "BNN") begin : g_bnn
       // BNN layer accelerator; layer size from the BNN registers
       bnn_core #(
@@ -276,7 +300,13 @@ module npu_wrapper #(
                  .N        ( BnnN        ),
                  .DATAFLOW ( BnnDataflow ),
                  .R        ( BnnR        ),
-                 .PC_PIPE  ( BnnPcPipe   )
+                 .PC_PIPE  ( BnnPcPipe   ),
+                 .SPLIT    ( BnnSplit    ),
+                 .XBUF     ( BnnXbuf     ),
+                 .XB_DEPTH ( BnnXbDepth  ),
+                 .WPRE     ( BnnWpre     ),
+                 .WBUF     ( BnnWbuf     ),
+                 .WB_DEPTH ( BnnWbDepth  )
                  ) i_bnn_core (
                                .clk_i        ( clk_i  ),
                                .rst_ni       ( rst_ni ),
@@ -286,6 +316,9 @@ module npu_wrapper #(
                                .s_data_i     ( npu_core_data  ),
                                .s_valid_i    ( npu_core_valid ),
                                .s_ready_o    ( npu_core_ready ),
+                               .sx_data_i    ( x_core_data    ),
+                               .sx_valid_i   ( x_core_valid   ),
+                               .sx_ready_o   ( x_core_ready   ),
                                .m_data_o     ( npu_out_data   ),
                                .m_valid_o    ( npu_out_valid  ),
                                .m_ready_i    ( npu_out_ready  ),
@@ -296,10 +329,14 @@ module npu_wrapper #(
       assign npu_out_keep = 8'hFF;
 
       // read-DMA descriptors of a layer job (data stored once, read per dataflow)
+      // BnnSplit: this one for the weights, a second one for the inputs
       bnn_desc_gen #(
                      .M        ( BnnM        ),
                      .N        ( BnnN        ),
-                     .DATAFLOW ( BnnDataflow )
+                     .DATAFLOW ( BnnDataflow ),
+                     .STREAM   ( BnnSplit ? 1 : 0 ),
+                     .XBUF     ( BnnXbuf     ),
+                     .WBUF     ( BnnWbuf     )
                      ) i_bnn_desc_gen (
                                        .clk_i        ( clk_i  ),
                                        .rst_ni       ( rst_ni ),
@@ -315,6 +352,35 @@ module npu_wrapper #(
                                        .desc_ready_i ( rdma_desc_ready ),
                                        .busy_o       ( gen_busy       )
                                        );
+      if (BnnSplit) begin : g_genx
+         bnn_desc_gen #(
+                        .M        ( BnnM        ),
+                        .N        ( BnnN        ),
+                        .DATAFLOW ( BnnDataflow ),
+                        .STREAM   ( 2           ),
+                        .XBUF     ( BnnXbuf     ),
+                        .WBUF     ( BnnWbuf     )
+                        ) i_bnn_desc_gen_x (
+                                            .clk_i        ( clk_i  ),
+                                            .rst_ni       ( rst_ni ),
+                                            .start_i      ( regs_hwif_out.REG_BNN_CTRL.start.value  ),
+                                            .cfg_chunks_i ( regs_hwif_out.REG_BNN_CHUNKS.value.value ),
+                                            .cfg_groups_i ( regs_hwif_out.REG_BNN_GROUPS.value.value ),
+                                            .cfg_cols_i   ( regs_hwif_out.REG_BNN_COLS.value.value   ),
+                                            .w_addr_i     ( regs_hwif_out.REG_BNN_WADDR.value.value  ),
+                                            .x_addr_i     ( regs_hwif_out.REG_BNN_XADDR.value.value  ),
+                                            .desc_addr_o  ( genx_desc_addr  ),
+                                            .desc_len_o   ( genx_desc_len   ),
+                                            .desc_valid_o ( genx_desc_valid ),
+                                            .desc_ready_i ( genx_desc_ready ),
+                                            .busy_o       ( genx_busy       )
+                                            );
+      end else begin : g_nogenx
+         assign genx_desc_addr  = '0;
+         assign genx_desc_len   = '0;
+         assign genx_desc_valid = 1'b0;
+         assign genx_busy       = 1'b0;
+      end
    end else begin : g_stub
       // placeholder: +1 on each 32-bit word, valid/ready/keep/last pass through
       assign npu_out_data   = { npu_core_data[63:32] + 32'd1,
@@ -329,6 +395,11 @@ module npu_wrapper #(
       assign gen_desc_len   = '0;
       assign gen_desc_valid = 1'b0;
       assign gen_busy       = 1'b0;
+      assign genx_desc_addr  = '0;
+      assign genx_desc_len   = '0;
+      assign genx_desc_valid = 1'b0;
+      assign genx_busy       = 1'b0;
+      assign x_core_ready    = 1'b0;
    end
 
    // job counter and status for software (REG_BNN_STATUS)
@@ -337,7 +408,7 @@ module npu_wrapper #(
       else if (bnn_done) bnn_jobs_q <= bnn_jobs_q + 1'b1;
    end
 
-   assign regs_hwif_in.REG_BNN_STATUS.busy.next = bnn_busy || gen_busy;
+   assign regs_hwif_in.REG_BNN_STATUS.busy.next = bnn_busy || gen_busy || genx_busy;
    assign regs_hwif_in.REG_BNN_STATUS.jobs.next = bnn_jobs_q;
 
    // =========================================================================
@@ -415,6 +486,95 @@ module npu_wrapper #(
 
                                 .enable                        ( 1'b1 )
                                 );
+
+   // =========================================================================
+   // SECOND AXI DMA READER (BnnSplit): inputs, own master port mst2
+   // =========================================================================
+
+   if (BnnSplit) begin : g_rdma_x
+      logic [7:0] x_status_tag;
+      logic [3:0] x_status_error;
+      logic       x_status_valid;
+      logic [3:0] x_arid;  logic [31:0] x_araddr;  logic [7:0] x_arlen;
+      logic [2:0] x_arsize;  logic [1:0] x_arburst;  logic x_arlock;
+      logic [3:0] x_arcache;  logic [2:0] x_arprot;  logic x_arvalid, x_rready;
+
+      axi_dma_rd #(
+                   .AXI_DATA_WIDTH    ( 64 ),
+                   .AXI_ADDR_WIDTH    ( 32 ),
+                   .AXI_ID_WIDTH      ( 4  ),
+                   .AXIS_DATA_WIDTH   ( 64 ),
+                   .LEN_WIDTH         ( 20 ),
+                   .TAG_WIDTH         ( 8  ),
+                   .ENABLE_SG         ( 0  ),
+                   .ENABLE_UNALIGNED  ( 0  )
+                   ) i_axi_dma_rd_x (
+                                     .clk                           ( clk_i   ),
+                                     .rst                           ( !rst_ni ),
+                                     .s_axis_read_desc_addr         ( genx_desc_addr  ),
+                                     .s_axis_read_desc_len          ( genx_desc_len   ),
+                                     .s_axis_read_desc_tag          ( 8'h04           ),
+                                     .s_axis_read_desc_id           ( 8'h04           ),
+                                     .s_axis_read_desc_dest         ( 8'h00           ),
+                                     .s_axis_read_desc_user         ( 1'b0            ),
+                                     .s_axis_read_desc_valid        ( genx_desc_valid ),
+                                     .s_axis_read_desc_ready        ( genx_desc_ready ),
+                                     .m_axis_read_desc_status_tag   ( x_status_tag    ),
+                                     .m_axis_read_desc_status_error ( x_status_error  ),
+                                     .m_axis_read_desc_status_valid ( x_status_valid  ),
+                                     .m_axis_read_data_tdata        ( x_core_data     ),
+                                     .m_axis_read_data_tvalid       ( x_core_valid    ),
+                                     .m_axis_read_data_tready       ( x_core_ready    ),
+                                     .m_axis_read_data_tkeep        ( ),
+                                     .m_axis_read_data_tlast        ( ),
+                                     .m_axis_read_data_tid          ( ),
+                                     .m_axis_read_data_tdest        ( ),
+                                     .m_axis_read_data_tuser        ( ),
+                                     .m_axi_arid                    ( x_arid    ),
+                                     .m_axi_araddr                  ( x_araddr  ),
+                                     .m_axi_arlen                   ( x_arlen   ),
+                                     .m_axi_arsize                  ( x_arsize  ),
+                                     .m_axi_arburst                 ( x_arburst ),
+                                     .m_axi_arlock                  ( x_arlock  ),
+                                     .m_axi_arcache                 ( x_arcache ),
+                                     .m_axi_arprot                  ( x_arprot  ),
+                                     .m_axi_arvalid                 ( x_arvalid ),
+                                     .m_axi_arready                 ( mst2_resp_i.ar_ready ),
+                                     .m_axi_rid                     ( mst2_resp_i.r.id     ),
+                                     .m_axi_rdata                   ( mst2_resp_i.r.data   ),
+                                     .m_axi_rresp                   ( mst2_resp_i.r.resp   ),
+                                     .m_axi_rlast                   ( mst2_resp_i.r.last   ),
+                                     .m_axi_rvalid                  ( mst2_resp_i.r_valid  ),
+                                     .m_axi_rready                  ( x_rready  ),
+                                     .enable                        ( 1'b1 )
+                                     );
+
+      // read-only master: write channels idle
+      always_comb begin
+         mst2_req_o          = '0;
+         mst2_req_o.ar.id    = x_arid;
+         mst2_req_o.ar.addr  = x_araddr;
+         mst2_req_o.ar.len   = x_arlen;
+         mst2_req_o.ar.size  = x_arsize;
+         mst2_req_o.ar.burst = x_arburst;
+         mst2_req_o.ar.lock  = x_arlock;
+         mst2_req_o.ar.cache = x_arcache;
+         mst2_req_o.ar.prot  = x_arprot;
+         mst2_req_o.ar_valid = x_arvalid;
+         mst2_req_o.r_ready  = x_rready;
+      end
+
+`ifndef SYNTHESIS
+      always @(posedge clk_i)
+        if (x_status_valid && x_status_error != 4'h0)
+          $display("[%0t] [RDMA_X_ERROR] err=%0h", $time, x_status_error);
+`endif
+   end else begin : g_nordma_x
+      assign mst2_req_o      = '0;
+      assign genx_desc_ready = 1'b0;
+      assign x_core_data     = '0;
+      assign x_core_valid    = 1'b0;
+   end
 
    // =========================================================================
    // AXI DMA WRITER

@@ -1,7 +1,16 @@
 `timescale 1ns/1ps // unit of time for delay / time precision (resolution of the smallest step the sim takes)
 //`include "../include/axi/typedef.svh"
 
-module soc_tb;
+module soc_tb #(
+   // BNN configuration of the SoC (Verilator: -GBnnM=4 ...)
+   parameter int unsigned BnnM        = 8,
+   parameter int unsigned BnnN        = 64,
+   parameter int unsigned BnnDataflow = 0,
+   parameter bit          BnnSplit    = 0,
+   parameter bit          BnnXbuf     = 0,
+   parameter bit          BnnWpre     = 0,
+   parameter bit          BnnWbuf     = 0
+);
 
    // ---------------------------
    // Clock / Reset
@@ -116,10 +125,13 @@ module soc_tb;
          C = 3;  G = 2;  D = 3;  A = G * M;
          TPC = N / 16;  TC = (M + TPC - 1) / TPC;
          waddr = 32'h1000_0800;  xaddr = 32'h1000_1400;  dst = 32'h1000_1800;
+         if (BnnSplit) begin   // inputs and results in the input SRAM
+            xaddr = 32'h1001_0400;  dst = 32'h1001_1800;
+         end
          mask = (N == 512) ? '1 : ((512'd1 << N) - 1);
          errors = 0;
-         $display(">>>[TB] BNN test: M=%0d N=%0d %s, layer C=%0d G=%0d D=%0d",
-                  M, N, WSf ? "WS" : "OS", C, G, D);
+         $display(">>>[TB] BNN test: M=%0d N=%0d %s split=%0d xbuf=%0d wpre=%0d wbuf=%0d, layer C=%0d G=%0d D=%0d",
+                  M, N, WSf ? "WS" : "OS", BnnSplit, BnnXbuf, BnnWpre, BnnWbuf, C, G, D);
 
          // 1. layer data and golden result
          wts = new[A];  xs = new[D];  thr = new[A];
@@ -400,7 +412,14 @@ module soc_tb;
    soc #(
 	 .SocAddrWidth ( AXI_ADDR_WIDTH ),
 	 .SocDataWidth ( AXI_DATA_WIDTH ),
-	 .SocIdWidth   ( AXI_ID_WIDTH   ) 
+	 .SocIdWidth   ( AXI_ID_WIDTH   ),
+	 .BnnM         ( BnnM ),
+	 .BnnN         ( BnnN ),
+	 .BnnDataflow  ( BnnDataflow ),
+	 .BnnSplit     ( BnnSplit ),
+	 .BnnXbuf      ( BnnXbuf ),
+	 .BnnWpre      ( BnnWpre ),
+	 .BnnWbuf      ( BnnWbuf )
 	 ) i_soc (
 		  .clk_i       ( clk       ),
 		  .rst_ni      ( rst_n_spi     ),
