@@ -285,7 +285,8 @@ asic/
 │   │   └── run_dma_equiv.sh   builds and runs it (Verilator)
 │   └── sram/
 │       ├── sram_behavioral_ihp.sv  main SRAM wrapper around the IHP macro
-│       └── dma_fifo_mem_ihp.sv     DMA FIFO data memory: IHP two-port macros
+│       ├── dma_fifo_mem_ihp.sv     DMA FIFO data memory: IHP two-port macros
+│       └── bnn_buf_mem_ihp.sv      BNN operand buffers: IHP 256 x 64 macros
 ```
 
 ## Memories (IHP SRAM macros)
@@ -298,6 +299,9 @@ Every array in the RTL (`reg [W-1:0] mem [D-1:0]`) becomes a memory. Synthesis b
 |---|---|---|---|---|
 | Executable SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
 | Data SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
+| Input SRAM (sram node, only `BnnSplit=1`) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
+| BNN input buffer (only `BnnXbuf=1`) | 256 × `N` | 16,384 (`N` = 64) | 1 (read or write) | macro, `N`/64 × `RM_IHPSG13_1P_256x64_c2_bm_bist` |
+| BNN weight buffer (only `BnnWbuf=1`) | `M` lanes, 256 × `N` each | `M` × 16,384 | 1 per lane | macro, `M` × `N`/64 × `RM_IHPSG13_1P_256x64_c2_bm_bist` |
 | NPU write DMA FIFO, data (`out_fifo_wdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
 | NPU read DMA FIFO, data (`out_fifo_tdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
 | Data sampler write DMA FIFO, data (`out_fifo_wdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
@@ -366,6 +370,12 @@ The wrapper was checked against the behavioral model in simulation (Verilator, I
 In Yosys, the macro is loaded from its liberty file as a blackbox (`read_liberty -lib`) before reading the RTL. Check in `03_mapped_stat.rpt`: `RM_IHPSG13_1P_1024x64_c2_bm_bist` appears with 2 instances.
 
 Since an ASIC SRAM cannot be preloaded (`InitFile` is ignored), the firmware is loaded via SPI.
+
+### BNN buffer macros
+
+The operand buffers of the BNN core (`modules/bnn_core/bnn_buf_mem.sv`, design space exploration of the memory system, see `modules/bnn_core/README.md`) are selected with `SYNTH_PARAMS`, e.g. `"BnnM=8 BnnN=128 BnnDataflow=1 BnnXbuf=1"`. `sources_asic.f` lists `sram/bnn_buf_mem_ihp.sv` instead: `N`/64 macros `RM_IHPSG13_1P_256x64_c2_bm_bist` side by side (784 × 119 µm, 2 KB each). These macros are low, like the FIFO macros: their `VDD!` pins are only 39 µm and their `VDDARRAY!` pins 73 µm high, so a TopMetal2 stripe (75.6 µm apart per net) could miss them. They get the same power grid as the FIFO macros (horizontal Metal5 stripes every 15 µm, `scripts/or_pdn.tcl`).
+
+The floorplan places the main SRAMs and the buffer macros in **shelves**: from the top edge of the core, left to right, the large macros first; a macro that does not fit into the row starts a new row below, with a 100 µm channel for the pins (bottom edge) of the row above. The FIFO band at the bottom takes any number of FIFOs (odd rows mirrored, even rows not, a channel after every odd row). With two macros, as in the baseline, the result is the same as before. More macros need a larger die (`DIE_SIZE`, e.g. 2900–3200 µm).
 
 ## Clock cells (SPI)
 

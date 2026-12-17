@@ -50,6 +50,7 @@ set libs [list \
    "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_${stdcell_corner}.lib" \
    "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_${sram_corner}.lib" \
    "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_2P_64x32_c2_${sram_corner}.lib" \
+   "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_${sram_corner}.lib" \
 ]
 foreach f [concat $libs [list $netlist $sdc]] {
    if {![file exists $f]} { error "File not found: $f" }

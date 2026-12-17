@@ -36,8 +36,9 @@ if {![file exists $lib]} {
 # IHP SRAM macros (README, section Memories):
 #   RM_IHPSG13_1P_1024x64_c2_bm_bist  1024 x 64 bit, main SRAMs (sram/sram_behavioral_ihp.sv)
 #   RM_IHPSG13_2P_64x32_c2            64 x 32 bit, two ports, DMA FIFOs (sram/dma_fifo_mem_ihp.sv)
+#   RM_IHPSG13_1P_256x64_c2_bm_bist   256 x 64 bit, BNN operand buffers (sram/bnn_buf_mem_ihp.sv)
 set sram_libs {}
-foreach m {RM_IHPSG13_1P_1024x64_c2_bm_bist RM_IHPSG13_2P_64x32_c2} {
+foreach m {RM_IHPSG13_1P_1024x64_c2_bm_bist RM_IHPSG13_2P_64x32_c2 RM_IHPSG13_1P_256x64_c2_bm_bist} {
    set f "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_sram/lib/${m}_typ_1p20V_25C.lib"
    if {![file exists $f]} {
       error "Liberty file not found: $f (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
