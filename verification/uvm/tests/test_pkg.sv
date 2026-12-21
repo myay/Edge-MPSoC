@@ -13,6 +13,7 @@ import uvm_pkg::*;
 `include "axi_sequencer.sv"   
 `include "axi_agent.sv"
 `include "soc_write_read_seq.sv"
+`include "npu_stub_smoke_seq.sv"
 
 // Scoreboard and environment
 `include "axi_scoreboard.sv"
@@ -21,4 +22,5 @@ import uvm_pkg::*;
 // Tests
 `include "base_test.sv"
 `include "soc_sram_read_write_test.sv"
+`include "npu_stub_smoke_test.sv"
 endpackage
