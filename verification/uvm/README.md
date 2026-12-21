@@ -94,11 +94,22 @@ The workaround is specific to this Verilator 5.052/UVM 2020.3.2 combination and 
 
 ## Build and run
 
-After setting `UVM_HOME`, run:
+After setting `UVM_HOME`, run from the repository root:
 
 ```bash
-./run_soc_tb.sh
+./run_soc_tb.sh uvm
 ```
+
+Without `+UVM_TESTNAME`, the default test of `soc_uvm_tb.sv` runs
+(`soc_sram_read_write_test`). Select another test with a plusarg:
+
+```bash
+./run_soc_tb.sh uvm +UVM_TESTNAME=<test_name>
+./run_soc_tb.sh uvm +UVM_TESTNAME=<test_name> wf   # with waveforms
+```
+
+A test is found by name only if it is registered with
+`` `uvm_component_utils `` and included in `tests/test_pkg.sv`.
 
 ## Version summary
 

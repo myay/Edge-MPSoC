@@ -10,8 +10,10 @@ rm -rf obj_dir
 # Set PULP_AXI_PATH if not already set in the environment
 export UVM_HOME="/home/mikail/digital-design/uvm/uvm-verilator/src"
 
-mode="${1:-tb}"
-shift || true
+mode="tb"
+case "${1:-}" in
+    tb|uvm) mode="$1"; shift ;;
+esac
 
 case "${mode}" in
     tb)  tb_top_name=soc_tb;     filelists=(-f sources.f) ;;
