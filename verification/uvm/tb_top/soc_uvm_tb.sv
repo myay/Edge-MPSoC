@@ -49,14 +49,15 @@ module soc_uvm_tb;
    // ---------------------------
    // Passive monitors on the two AXI ports of the NPU wrapper
    // ---------------------------
-   axi_mon_if npu_cfg_vif (.clk(clk), .rst_n(rst_n_spi));   // CPU -> NPU registers
-   axi_mon_if npu_dat_vif (.clk(clk), .rst_n(rst_n_spi));   // NPU DMAs -> SRAM
+   axi_mon_if npu_cfg_vif (.clk(clk), .rst_n(rst_n));   // CPU -> NPU registers
+   axi_mon_if npu_dat_vif (.clk(clk), .rst_n(rst_n));   // NPU DMAs -> SRAM
    // connect axi signals in soc (dut) with virtual interfaces
    `AXI_MON_CONNECT(npu_cfg_vif, i_soc.i_npu_top.slv_req_i, i_soc.i_npu_top.slv_resp_o)
    `AXI_MON_CONNECT(npu_dat_vif, i_soc.i_npu_top.mst_req_o, i_soc.i_npu_top.mst_resp_i)
 
    // print every handshake
    // temporary check for step 1: print every handshake (removed in step 1b)
+   /*
    always @(posedge clk) begin
       if (npu_cfg_vif.aw_valid && npu_cfg_vif.aw_ready)
         $display("[%0t] CFG AW addr=%h", $time, npu_cfg_vif.aw_addr);
@@ -73,9 +74,7 @@ module soc_uvm_tb;
       if (npu_dat_vif.b_valid && npu_dat_vif.b_ready)
 	$display("[%0t] DAT B  id=%0d resp=%0d", $time, npu_dat_vif.b_id, npu_dat_vif.b_resp);
    end
-
-
-
+    */
    
    // ---------------------------
    // DUT Instantiation

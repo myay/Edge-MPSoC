@@ -3,6 +3,29 @@ class npu_stub_smoke_test extends base_test;
 
    function new(string name = "npu_stub_smoke_test", uvm_component parent = null);
       super.new(name, parent);
+   endfunction // new
+
+   // passive monitors on the two AXI ports of the NPU wrapper
+   axi_port_monitor cfg_mon;   // configuration port (register writes)
+   axi_port_monitor dat_mon;   // data port (DMA reads and writes)
+
+   virtual function void build_phase(uvm_phase phase);
+      virtual axi_mon_if cfg_vif, dat_vif;
+      super.build_phase(phase);   // builds env (base_test)
+
+      if (!uvm_config_db#(virtual axi_mon_if)::get(this, "", "npu_cfg_vif", cfg_vif))
+        `uvm_fatal(get_type_name(), "npu_cfg_vif not found")
+      if (!uvm_config_db#(virtual axi_mon_if)::get(this, "", "npu_dat_vif", dat_vif))
+        `uvm_fatal(get_type_name(), "npu_dat_vif not found")
+
+      // same class, different port: decided only by the config path
+      // hand each vif to a mon
+      uvm_config_db#(virtual axi_mon_if)::set(this, "cfg_mon", "vif", cfg_vif);
+      uvm_config_db#(virtual axi_mon_if)::set(this, "dat_mon", "vif", dat_vif);
+
+      // build the monitor objects
+      cfg_mon = axi_port_monitor::type_id::create("cfg_mon", this);
+      dat_mon = axi_port_monitor::type_id::create("dat_mon", this);
    endfunction
 
    virtual task run_phase(uvm_phase phase);

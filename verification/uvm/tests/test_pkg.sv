@@ -18,6 +18,10 @@ import uvm_pkg::*;
 // Scoreboard and environment
 `include "axi_scoreboard.sv"
 `include "soc_env.sv"
+
+ // NPU port monitoring
+`include "axi_mon_item.sv"
+`include "axi_port_monitor.sv"
    
 // Tests
 `include "base_test.sv"
