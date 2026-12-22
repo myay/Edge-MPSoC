@@ -22,6 +22,8 @@ import uvm_pkg::*;
  // NPU port monitoring
 `include "axi_mon_item.sv"
 `include "axi_port_monitor.sv"
+`include "npu_job.sv"
+`include "npu_observer.sv"
    
 // Tests
 `include "base_test.sv"

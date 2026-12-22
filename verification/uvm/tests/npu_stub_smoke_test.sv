@@ -8,7 +8,8 @@ class npu_stub_smoke_test extends base_test;
    // passive monitors on the two AXI ports of the NPU wrapper
    axi_port_monitor cfg_mon;   // configuration port (register writes)
    axi_port_monitor dat_mon;   // data port (DMA reads and writes)
-
+   npu_observer     observer;  // combines both into NPU jobs
+   
    virtual function void build_phase(uvm_phase phase);
       virtual axi_mon_if cfg_vif, dat_vif;
       super.build_phase(phase);   // builds env (base_test)
@@ -26,8 +27,17 @@ class npu_stub_smoke_test extends base_test;
       // build the monitor objects
       cfg_mon = axi_port_monitor::type_id::create("cfg_mon", this);
       dat_mon = axi_port_monitor::type_id::create("dat_mon", this);
+      // build observer object
+      observer = npu_observer::type_id::create("observer", this);
    endfunction
 
+   // wire the monitors to the observer (after all components are built)
+   virtual function void connect_phase(uvm_phase phase);
+      super.connect_phase(phase);
+      cfg_mon.ap.connect(observer.cfg_export);
+      dat_mon.ap.connect(observer.dat_export);
+   endfunction
+   
    virtual task run_phase(uvm_phase phase);
       npu_stub_smoke_seq seq;
 
