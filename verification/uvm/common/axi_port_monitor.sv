@@ -144,7 +144,7 @@ class axi_port_monitor extends uvm_monitor;
 
    // ---- helpers ----
    function void publish(axi_mon_item t);
-      `uvm_info(get_name(), t.convert2string(), UVM_MEDIUM)
+      `uvm_info(get_name(), t.convert2string(), UVM_HIGH)
       ap.write(t);
    endfunction
 

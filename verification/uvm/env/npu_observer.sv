@@ -115,6 +115,9 @@ class npu_observer extends uvm_component;
          job.end_time = $time;
          `uvm_info(get_name(), job.convert2string(), UVM_MEDIUM)
          ap.write(job);
+	 // tell waiting sequences that the job is done (no status register)
+         uvm_event_pool::get_global("npu_job_done").trigger(job);
+
          job = null;
       end
    endfunction
