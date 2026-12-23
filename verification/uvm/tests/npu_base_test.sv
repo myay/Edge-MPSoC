@@ -6,6 +6,7 @@
 // Common base of all NPU tests: builds the NPU checking path on top of the
 // SoC environment of base_test:
 //   cfg_mon, dat_mon -> observer -> npu_sb (with the reference model)
+//                                -> npu_cov (functional coverage)
 // The reference model is selected by the derived test with a factory
 // override before super.build_phase(), e.g.
 //   set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_type());
@@ -17,6 +18,7 @@ class npu_base_test extends base_test;
    axi_port_monitor dat_mon;   // data port (DMA reads and writes)
    npu_observer     observer;  // combines both into NPU jobs
    npu_scoreboard   npu_sb;    // checks every job against the reference model
+   npu_coverage     npu_cov;   // functional coverage of the observed jobs
 
    function new(string name = "npu_base_test", uvm_component parent = null);
       super.new(name, parent);
@@ -45,6 +47,7 @@ class npu_base_test extends base_test;
       dat_mon  = axi_port_monitor::type_id::create("dat_mon", this);
       observer = npu_observer::type_id::create("observer", this);
       npu_sb   = npu_scoreboard::type_id::create("npu_sb", this);
+      npu_cov  = npu_coverage::type_id::create("npu_cov", this);
    endfunction
 
    virtual function void connect_phase(uvm_phase phase);
@@ -52,6 +55,7 @@ class npu_base_test extends base_test;
       cfg_mon.ap.connect(observer.cfg_export);
       dat_mon.ap.connect(observer.dat_export);
       observer.ap.connect(npu_sb.job_export);
+      observer.ap.connect(npu_cov.analysis_export);   // one port, two subscribers
    endfunction
 
    // no stimulus here: run_phase comes from the derived tests

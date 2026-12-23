@@ -12,24 +12,25 @@ rm -rf obj_dir
 export UVM_HOME="/home/mikail/digital-design/uvm/uvm-verilator/src"
 
 mode="tb"
+vflags=()   # extra Verilator options (mode, debug)
 case "${1:-}" in
     tb|uvm) mode="$1"; shift ;;
 esac
 
 case "${mode}" in
     tb)  tb_top_name=soc_tb;     filelists=(-f sources.f) ;;
-    uvm) tb_top_name=soc_uvm_tb; filelists=(-f sources.f -f verification/uvm/uvm.f) ;;
+    uvm) tb_top_name=soc_uvm_tb; filelists=(-f sources.f -f verification/uvm/uvm.f)
+         vflags+=(--coverage-user) ;;   # covergroup bins -> obj_dir_uvm/coverage.dat
     *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [+plusargs]"; exit 1 ;;
 esac
 
 # remaining arguments: "wf", "debug" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
 wave=0
-defines=()
 plusargs=()
 for a in "$@"; do
     case "$a" in
         wf)    wave=1 ;;
-        debug) defines+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
+        debug) vflags+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
         +*)    plusargs+=("$a") ;;
     esac
 done
@@ -37,7 +38,7 @@ done
 obj_dir="obj_dir_${mode}"
 rm -rf "${obj_dir}"
 
-printf "\n\nMode:       %s\nTop module: %s\nUVM Home:   %s\nDefines:    %s\n\n" "${mode}" "${tb_top_name}" "${UVM_HOME}" "${defines[*]}"
+printf "\n\nMode:       %s\nTop module: %s\nUVM Home:   %s\nOptions:    %s\n\n" "${mode}" "${tb_top_name}" "${UVM_HOME}" "${vflags[*]}"
 
 #printf "\n\n"
 #printf "Top module: ${tb_top_name}\n"
@@ -53,7 +54,7 @@ verilator \
     -j 0 \
     -DUVM_NO_DPI \
     -DVM_TRACE_FST=1 \
-    "${defines[@]}" \
+    "${vflags[@]}" \
     -Wno-fatal \
     -Wno-CASTCONST \
     -Wno-CONSTRAINTIGN \
