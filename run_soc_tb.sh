@@ -4,6 +4,7 @@
 #./run_soc_tb.sh tb wf           # normal testbench + waveform
 #./run_soc_tb.sh uvm             # UVM, default test from soc_uvm_tb.sv
 #./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
+#./run_soc_tb.sh uvm debug       # with the RTL debug prints (DEBUG_PRINT)
 
 rm -rf obj_dir
 
@@ -18,23 +19,25 @@ esac
 case "${mode}" in
     tb)  tb_top_name=soc_tb;     filelists=(-f sources.f) ;;
     uvm) tb_top_name=soc_uvm_tb; filelists=(-f sources.f -f verification/uvm/uvm.f) ;;
-    *)   echo "Usage: $0 [tb|uvm] [wf] [+plusargs]"; exit 1 ;;
+    *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [+plusargs]"; exit 1 ;;
 esac
 
-# remaining arguments: "wf" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
+# remaining arguments: "wf", "debug" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
 wave=0
+defines=()
 plusargs=()
 for a in "$@"; do
     case "$a" in
-        wf) wave=1 ;;
-        +*) plusargs+=("$a") ;;
+        wf)    wave=1 ;;
+        debug) defines+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
+        +*)    plusargs+=("$a") ;;
     esac
 done
 
 obj_dir="obj_dir_${mode}"
 rm -rf "${obj_dir}"
 
-printf "\n\nMode:       %s\nTop module: %s\nUVM Home:   %s\n\n" "${mode}" "${tb_top_name}" "${UVM_HOME}"
+printf "\n\nMode:       %s\nTop module: %s\nUVM Home:   %s\nDefines:    %s\n\n" "${mode}" "${tb_top_name}" "${UVM_HOME}" "${defines[*]}"
 
 #printf "\n\n"
 #printf "Top module: ${tb_top_name}\n"
@@ -50,6 +53,7 @@ verilator \
     -j 0 \
     -DUVM_NO_DPI \
     -DVM_TRACE_FST=1 \
+    "${defines[@]}" \
     -Wno-fatal \
     -Wno-CASTCONST \
     -Wno-CONSTRAINTIGN \

@@ -149,28 +149,28 @@ module soc #(
 
    typedef axi_pkg::xbar_rule_32_t my_xbar_rule_t;
 
-   localparam			 my_xbar_rule_t [3:0] xbar_addr_map = '{
-									'{
-									  idx:        32'd3, // Data/DMA SRAM
-									  start_addr: 32'h10000000,
-									  end_addr:   32'h1000FFFF // 64KB Data SRAM
-									  },
-									'{
-									  idx:        32'd2, // Data Sampler Config (Peripheral MMIO)
-									  start_addr: 32'h40010000,
-									  end_addr:   32'h4001FFFF
-									  },
-									'{
-									  idx:        32'd1, // NPU Config (Peripheral MMIO)
-									  start_addr: 32'h40000000,
-									  end_addr:   32'h4000FFFF
-									  },
-									'{
-									  idx:        32'd0, // Executable SRAM (Boot Space)
-									  start_addr: 32'h00000000,
-									  end_addr:   32'h0000FFFF // 64KB Exec SRAM
-									  }
-									};
+   localparam			  my_xbar_rule_t [3:0] xbar_addr_map = '{
+									 '{
+									   idx:        32'd3, // Data/DMA SRAM
+									   start_addr: 32'h10000000,
+									   end_addr:   32'h1000FFFF // 64KB Data SRAM
+									   },
+									 '{
+									   idx:        32'd2, // Data Sampler Config (Peripheral MMIO)
+									   start_addr: 32'h40010000,
+									   end_addr:   32'h4001FFFF
+									   },
+									 '{
+									   idx:        32'd1, // NPU Config (Peripheral MMIO)
+									   start_addr: 32'h40000000,
+									   end_addr:   32'h4000FFFF
+									   },
+									 '{
+									   idx:        32'd0, // Executable SRAM (Boot Space)
+									   start_addr: 32'h00000000,
+									   end_addr:   32'h0000FFFF // 64KB Exec SRAM
+									   }
+									 };
 
    // =========================================================================
    // 7. CPU BFM & PICO INSTANTIATION
@@ -212,38 +212,38 @@ module soc #(
    // 8. XBAR CONFIG (Expanded for 5x4 Interconnect)
    // =========================================================================
 
-   localparam			 axi_pkg::xbar_cfg_t XbarCfg = '{
-								 NoSlvPorts:         32'd5, // Expanded to 5 Requesting Master Ports
-								 NoMstPorts:         32'd4, // 4 Target Memory/Peripheral Ports
-								 MaxMstTrans:        32'd8,
-								 MaxSlvTrans:        32'd8,
-								 FallThrough:        1'b0,
-								 // Address channels cut on both sides; all channels
-								 // cut at the 4 target ports (one register stage in
-								 // front of each target): no combinational path from
-								 // a master through the crossbar into a target.
-								 // Latency: reads +1, writes +2 cycles; throughput same.
-								 LatencyMode:        axi_pkg::CUT_ALL_AX | axi_pkg::CUT_MST_PORTS,
-								 AxiIdWidthSlvPorts: 4,     // Matches TB_ID_W_SLV from axi_typedefs.svh
-								 AxiIdUsedSlvPorts:  4,
-								 AxiAddrWidth:       32,    // Matches TB_ADDR_W
-								 AxiDataWidth:       64,    // Matches TB_DATA_W
-								 NoAddrRules:        32'd4,
-								 UniqueIds:          1'b0,
-								 PipelineStages:     0
-								 };
+   localparam			  axi_pkg::xbar_cfg_t XbarCfg = '{
+								  NoSlvPorts:         32'd5, // Expanded to 5 Requesting Master Ports
+								  NoMstPorts:         32'd4, // 4 Target Memory/Peripheral Ports
+								  MaxMstTrans:        32'd8,
+								  MaxSlvTrans:        32'd8,
+								  FallThrough:        1'b0,
+								  // Address channels cut on both sides; all channels
+								  // cut at the 4 target ports (one register stage in
+								  // front of each target): no combinational path from
+								  // a master through the crossbar into a target.
+								  // Latency: reads +1, writes +2 cycles; throughput same.
+								  LatencyMode:        axi_pkg::CUT_ALL_AX | axi_pkg::CUT_MST_PORTS,
+								  AxiIdWidthSlvPorts: 4,     // Matches TB_ID_W_SLV from axi_typedefs.svh
+								  AxiIdUsedSlvPorts:  4,
+								  AxiAddrWidth:       32,    // Matches TB_ADDR_W
+								  AxiDataWidth:       64,    // Matches TB_DATA_W
+								  NoAddrRules:        32'd4,
+								  UniqueIds:          1'b0,
+								  PipelineStages:     0
+								  };
 
    // Rows = Requesting Masters (5), Columns = Targets (4) -> [Target 3, Target 2, Target 1, Target 0]
    // The two DMAs only move data to/from the Data RAM, so they are connected to
    // Target 3 only (fewer crossbar paths, smaller area). An access to another
    // target gets a decode error (DECERR) from the crossbar.
-   localparam bit [4:0][3:0]	 XbarConnectivity = '{
-						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM
-						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32)
-						      '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
-						      '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
-						      '{1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
-						      };
+   localparam bit [4:0][3:0]	  XbarConnectivity = '{
+						       '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM
+						       '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32)
+						       '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
+						       '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
+						       '{1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
+						       };
 
    // =========================================================================
    // 9. AXI XBAR
@@ -444,10 +444,27 @@ module soc #(
    // SIMULATION-ONLY DEBUG TRACKER & PROTOCOL CHECKER
    // ============================================================================
 `ifdef DEBUG_PRINT // turns tracking on/off
-`ifndef SYNTHESIS
+ `ifndef SYNTHESIS
    
    initial begin
       $display("\n[SOC_Interconnect_Engine] Ordered Tracking & Protocol Compliance Active.");
+   end
+
+   // ----------------------------------------------------------------------------
+   // PREVIOUS-CYCLE COPIES for the protocol checks below. They replace $past():
+   // inside a for loop with a variable index, Verilator returned wrong values
+   // for it (false "AW_ADDR changed payload" errors).
+   // ----------------------------------------------------------------------------
+   slv_req_t  [4:0] slv_reqs_past;
+   slv_resp_t [4:0] slv_resps_past;
+   mst_req_t  [3:0] mst_reqs_past;
+   mst_resp_t [3:0] mst_resps_past;
+
+   always @(posedge clk_i) begin
+      slv_reqs_past  <= xbar_slv_reqs_q;
+      slv_resps_past <= xbar_slv_resps;
+      mst_reqs_past  <= xbar_mst_reqs;
+      mst_resps_past <= xbar_mst_resps;
    end
 
    // ----------------------------------------------------------------------------
@@ -469,31 +486,31 @@ module soc #(
 
       if (rst_ni && $time > 10000) begin
 	 for (int s = 0; s < 5; s++) begin
-	    if ($past(xbar_slv_reqs_q[s].aw_valid) && !$past(xbar_slv_resps[s].aw_ready)) begin
+	    if (slv_reqs_past[s].aw_valid && !slv_resps_past[s].aw_ready) begin
                if (!xbar_slv_reqs_q[s].aw_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AW_VALID dropped before AW_READY handshake!", s);
-               if (xbar_slv_reqs_q[s].aw.addr != $past(xbar_slv_reqs_q[s].aw.addr))
+               if (xbar_slv_reqs_q[s].aw.addr != slv_reqs_past[s].aw.addr)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AW_ADDR changed payload while waiting for AW_READY!", s);
 	    end
-	    if ($past(xbar_slv_reqs_q[s].ar_valid) && !$past(xbar_slv_resps[s].ar_ready)) begin
+	    if (slv_reqs_past[s].ar_valid && !slv_resps_past[s].ar_ready) begin
                if (!xbar_slv_reqs_q[s].ar_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AR_VALID dropped before AR_READY handshake!", s);
-               if (xbar_slv_reqs_q[s].ar.addr != $past(xbar_slv_reqs_q[s].ar.addr))
+               if (xbar_slv_reqs_q[s].ar.addr != slv_reqs_past[s].ar.addr)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AR_ADDR changed payload while waiting for AR_READY!", s);
 	    end
-	    if ($past(xbar_slv_reqs_q[s].w_valid) && !$past(xbar_slv_resps[s].w_ready)) begin
+	    if (slv_reqs_past[s].w_valid && !slv_resps_past[s].w_ready) begin
                if (!xbar_slv_reqs_q[s].w_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: W_VALID dropped before W_READY handshake!", s);
-               if (xbar_slv_reqs_q[s].w.data != $past(xbar_slv_reqs_q[s].w.data))
+               if (xbar_slv_reqs_q[s].w.data != slv_reqs_past[s].w.data)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: W_DATA mutated while waiting for W_READY!", s);
 	    end
 	 end
 
 	 for (int m = 0; m < 4; m++) begin
-	    if ($past(xbar_mst_resps[m].r_valid) && !$past(xbar_mst_reqs[m].r_ready)) begin
+	    if (mst_resps_past[m].r_valid && !mst_reqs_past[m].r_ready) begin
                if (!xbar_mst_resps[m].r_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Master Port %0d: R_VALID dropped before R_READY handshake!", m);
-               if (xbar_mst_resps[m].r.data != $past(xbar_mst_resps[m].r.data))
+               if (xbar_mst_resps[m].r.data != mst_resps_past[m].r.data)
 		 $error("[AXI PROTOCOL VIOLATION] Master Port %0d: R_DATA mutated while waiting for R_READY!", m);
 	    end
 	 end
@@ -643,7 +660,7 @@ module soc #(
    end
    // synopsys translate_on
 
-`endif //  `ifndef SYNTHESIS
+ `endif //  `ifndef SYNTHESIS
 `endif
 
 endmodule

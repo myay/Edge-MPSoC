@@ -53,35 +53,35 @@ module npu_wrapper #(
    // AXI-LITE WIRES
    // =========================================================================
 
-   logic        s_axil_awready;
-   logic	s_axil_wready;
-   logic	s_axil_bvalid;
-   logic [1:0]	s_axil_bresp;
-   logic	s_axil_arready;
-   logic	s_axil_rvalid;
-   logic [31:0]	s_axil_rdata;
-   logic [1:0]	s_axil_rresp;
+   logic			    s_axil_awready;
+   logic			    s_axil_wready;
+   logic			    s_axil_bvalid;
+   logic [1:0]			    s_axil_bresp;
+   logic			    s_axil_arready;
+   logic			    s_axil_rvalid;
+   logic [31:0]			    s_axil_rdata;
+   logic [1:0]			    s_axil_rresp;
 
-   logic	s_axil_awvalid;
-   logic [31:0]	s_axil_awaddr;
-   logic [2:0]	s_axil_awprot;
-   logic	s_axil_wvalid;
-   logic [31:0]	s_axil_wdata;
-   logic [3:0]	s_axil_wstrb;
-   logic	s_axil_bready;
-   logic	s_axil_arvalid;
-   logic [31:0]	s_axil_araddr;
-   logic [2:0]	s_axil_arprot;
-   logic	s_axil_rready;
+   logic			    s_axil_awvalid;
+   logic [31:0]			    s_axil_awaddr;
+   logic [2:0]			    s_axil_awprot;
+   logic			    s_axil_wvalid;
+   logic [31:0]			    s_axil_wdata;
+   logic [3:0]			    s_axil_wstrb;
+   logic			    s_axil_bready;
+   logic			    s_axil_arvalid;
+   logic [31:0]			    s_axil_araddr;
+   logic [2:0]			    s_axil_arprot;
+   logic			    s_axil_rready;
 
    // =========================================================================
    // RDMA CONTROL
    // =========================================================================
 
-   logic [31:0]	rdma_addr;
-   logic [19:0]	rdma_len;
+   logic [31:0]			    rdma_addr;
+   logic [19:0]			    rdma_len;
 
-   logic	rdma_valid;
+   logic			    rdma_valid;
 
    assign rdma_addr =
                      regs_hwif_out.REG_RDMA_ADDR.value.value;
@@ -96,11 +96,11 @@ module npu_wrapper #(
    // DMA DESCRIPTOR SKID BUFFER
    // =========================================================================
 
-   logic [31:0]	desc_addr_q;
-   logic [19:0]	desc_len_q;
+   logic [31:0]			    desc_addr_q;
+   logic [19:0]			    desc_len_q;
 
-   logic	desc_valid_q;
-   logic	rdma_desc_ready;
+   logic			    desc_valid_q;
+   logic			    rdma_desc_ready;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -118,7 +118,7 @@ module npu_wrapper #(
             desc_addr_q  <= rdma_addr;
             desc_len_q   <= rdma_len;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] RDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      rdma_addr,
@@ -130,7 +130,7 @@ module npu_wrapper #(
 
             desc_valid_q <= 1'b0;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] DMA DESC ACCEPTED",
                      $time);
 `endif
@@ -184,7 +184,7 @@ module npu_wrapper #(
             wdesc_addr_q  <= wdma_addr;
             wdesc_len_q   <= wdma_len;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] WDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      wdma_addr,
@@ -196,7 +196,7 @@ module npu_wrapper #(
 
             wdesc_valid_q <= 1'b0;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] WDMA DESC ACCEPTED",
                      $time);
 `endif
@@ -543,7 +543,7 @@ module npu_wrapper #(
                                         .hwif_out        ( regs_hwif_out  )
                                         );
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
    // =========================================================================
    // DEBUG PRINTS
    // =========================================================================
@@ -594,6 +594,16 @@ module npu_wrapper #(
         r_count <= r_count + 1;
    end
 
+   // 2. Add this block to monitor SUCCESS (Data Plane)
+   always @(posedge clk_i) begin
+      // We look for valid data, ready from downstream, and the TLAST pulse
+      if (npu_core_valid && npu_core_ready && npu_core_last_raw) begin
+         $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
+      end
+   end
+`endif //  DEBUG_PRINT
+
+`ifndef SYNTHESIS
    // =========================================================================
    // DEBUG STATUS MONITOR (simulation only)
    // =========================================================================
@@ -606,14 +616,6 @@ module npu_wrapper #(
                $display("[%0t] [RDMA_ERROR] err=%0h", $time, debug_rdma_status_error);
             end
          end
-      end
-   end
-
-   // 2. Add this block to monitor SUCCESS (Data Plane)
-   always @(posedge clk_i) begin
-      // We look for valid data, ready from downstream, and the TLAST pulse
-      if (npu_core_valid && npu_core_ready && npu_core_last_raw) begin
-         $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
       end
    end
 `endif

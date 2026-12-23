@@ -44,33 +44,33 @@ module data_sampler #(
    // =========================================================================
    // AXI-LITE WIRES
    // =========================================================================
-   logic        s_axil_awready;
-   logic	s_axil_wready;
-   logic	s_axil_bvalid;
-   logic [1:0]	s_axil_bresp;
-   logic	s_axil_arready;
-   logic	s_axil_rvalid;
-   logic [31:0]	s_axil_rdata;
-   logic [1:0]	s_axil_rresp;
+   logic			     s_axil_awready;
+   logic			     s_axil_wready;
+   logic			     s_axil_bvalid;
+   logic [1:0]			     s_axil_bresp;
+   logic			     s_axil_arready;
+   logic			     s_axil_rvalid;
+   logic [31:0]			     s_axil_rdata;
+   logic [1:0]			     s_axil_rresp;
 
-   logic	s_axil_awvalid;
-   logic [4:0]	s_axil_awaddr; 
-   logic [2:0]	s_axil_awprot;
-   logic	s_axil_wvalid;
-   logic [31:0]	s_axil_wdata;
-   logic [3:0]	s_axil_wstrb;
-   logic	s_axil_bready;
-   logic	s_axil_arvalid;
-   logic [4:0]	s_axil_araddr; 
-   logic [2:0]	s_axil_arprot;
-   logic	s_axil_rready;
+   logic			     s_axil_awvalid;
+   logic [4:0]			     s_axil_awaddr; 
+   logic [2:0]			     s_axil_awprot;
+   logic			     s_axil_wvalid;
+   logic [31:0]			     s_axil_wdata;
+   logic [3:0]			     s_axil_wstrb;
+   logic			     s_axil_bready;
+   logic			     s_axil_arvalid;
+   logic [4:0]			     s_axil_araddr; 
+   logic [2:0]			     s_axil_arprot;
+   logic			     s_axil_rready;
 
    // =========================================================================
    // WDMA CONTROL
    // =========================================================================
-   logic [31:0]	wdma_addr;
-   logic [19:0]	wdma_len;
-   logic	wdma_valid;
+   logic [31:0]			     wdma_addr;
+   logic [19:0]			     wdma_len;
+   logic			     wdma_valid;
 
    assign wdma_addr  = regs_hwif_out.REG_WDMA_ADDR.value.value;
    assign wdma_len   = regs_hwif_out.REG_WDMA_LEN.value.value;
@@ -79,10 +79,10 @@ module data_sampler #(
    // =========================================================================
    // DMA DESCRIPTOR SKID BUFFER
    // =========================================================================
-   logic [31:0]	desc_addr_q;
-   logic [19:0]	desc_len_q;
-   logic	desc_valid_q;
-   logic	wdma_desc_ready;
+   logic [31:0]			     desc_addr_q;
+   logic [19:0]			     desc_len_q;
+   logic			     desc_valid_q;
+   logic			     wdma_desc_ready;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -96,7 +96,7 @@ module data_sampler #(
             desc_addr_q  <= wdma_addr;
             desc_len_q   <= wdma_len;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] WDMA DESC QUEUED addr=%h len=%0d",
                      $time, wdma_addr, wdma_len);
 `endif
@@ -105,7 +105,7 @@ module data_sampler #(
          if (desc_valid_q && wdma_desc_ready) begin
             desc_valid_q <= 1'b0;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] WDMA DESC ACCEPTED BY DMA ENGINE", $time);
 `endif
          end
@@ -125,9 +125,9 @@ module data_sampler #(
    // 2^17 - 1 beats (desc_len_q[19:3]), so it never exceeds 2^18. 18 bits give
    // the same 64-bit data (zero-extended) with a much shorter carry chain.
    localparam int unsigned DummyW = 18;
-   logic [DummyW-1:0]	dummy_data_q;
-   logic [19:0]	beats_remaining_q;
-   logic	is_streaming_q;
+   logic [DummyW-1:0]	   dummy_data_q;
+   logic [19:0]		   beats_remaining_q;
+   logic		   is_streaming_q;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -383,7 +383,7 @@ module data_sampler #(
 							  .hwif_out        ( regs_hwif_out  )
 							  );
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
    // =========================================================================
    // CONSOLE DEBUG MONITOR PRINTS
    // =========================================================================
@@ -464,12 +464,15 @@ module data_sampler #(
       end
    end
 
+`endif //  `ifndef SYNTHESIS
+
+`ifdef DEBUG_PRINT
    // 2. Monitor Successful Write Bursts
    always @(posedge clk_i) begin
       if (mst_req_o.w_valid && mst_resp_i.w_ready && mst_req_o.w.last) begin
          $display("[%0t] [WDMA_OK] Burst transfer write complete to RAM", $time);
       end
    end
-`endif
+`endif //  DEBUG_PRINT
 
 endmodule
