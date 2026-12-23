@@ -9,6 +9,7 @@ class npu_stub_smoke_test extends base_test;
    axi_port_monitor cfg_mon;   // configuration port (register writes)
    axi_port_monitor dat_mon;   // data port (DMA reads and writes)
    npu_observer     observer;  // combines both into NPU jobs
+   npu_scoreboard   npu_sb;    // checks every job against the reference model
    
    virtual function void build_phase(uvm_phase phase);
       virtual axi_mon_if cfg_vif, dat_vif;
@@ -29,6 +30,11 @@ class npu_stub_smoke_test extends base_test;
       dat_mon = axi_port_monitor::type_id::create("dat_mon", this);
       // build observer object
       observer = npu_observer::type_id::create("observer", this);
+
+      // this test runs the stub: use its reference model wherever an
+      // npu_ref_model is created (factory override)
+      set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_type());
+      npu_sb = npu_scoreboard::type_id::create("npu_sb", this);
    endfunction
 
    // wire the monitors to the observer (after all components are built)
@@ -36,6 +42,7 @@ class npu_stub_smoke_test extends base_test;
       super.connect_phase(phase);
       cfg_mon.ap.connect(observer.cfg_export);
       dat_mon.ap.connect(observer.dat_export);
+      observer.ap.connect(npu_sb.job_export);
    endfunction
    
    virtual task run_phase(uvm_phase phase);

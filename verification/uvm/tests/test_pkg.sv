@@ -24,6 +24,11 @@ import uvm_pkg::*;
 `include "axi_port_monitor.sv"
 `include "npu_job.sv"
 `include "npu_observer.sv"
+`include "npu_ref_model.sv"
+`include "npu_scoreboard.sv"
+
+// Accelerator: stub
+`include "npu_stub_ref_model.sv"
    
 // Tests
 `include "base_test.sv"
