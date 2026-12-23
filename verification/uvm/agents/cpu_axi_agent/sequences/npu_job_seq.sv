@@ -37,9 +37,9 @@ class npu_job_seq extends uvm_sequence #(axi_transaction);
       if (wl == null) begin
          wl = npu_workload::type_id::create("wl");
          if (!wl.randomize())
-           `uvm_fatal(get_name(), "randomization of the workload failed")
+           `uvm_fatal(get_type_name(), {get_name(), ": randomization of the workload failed"})
       end
-      `uvm_info(get_name(), {"job: ", wl.convert2string()}, UVM_LOW)
+      `uvm_info(get_type_name(), {get_name(), ": ", wl.convert2string()}, UVM_LOW)
 
       // 1. input data
       foreach (wl.data[i])
@@ -65,6 +65,6 @@ class npu_job_seq extends uvm_sequence #(axi_transaction);
       join_any
       disable fork;
       if (!done_ev.is_on())
-        `uvm_error(get_name(), $sformatf("job did not complete within %0t: %s", timeout, wl.convert2string()))
+        `uvm_error(get_type_name(), $sformatf("%s: job did not complete within %0t: %s", get_name(), timeout, wl.convert2string()))
    endtask
 endclass
