@@ -34,6 +34,15 @@ import uvm_pkg::*;
 
 // NPU sequences (use npu_workload)
 `include "npu_job_seq.sv"
+
+// Accelerator: BNN core (accel/bnn)
+`include "bnn_cfg.sv"
+`include "bnn_workload.sv"
+`include "bnn_ref_model.sv"
+`include "bnn_observer.sv"
+`include "bnn_scoreboard.sv"
+`include "bnn_coverage.sv"
+`include "bnn_job_seq.sv"
    
 // Tests
 `include "base_test.sv"
@@ -42,4 +51,8 @@ import uvm_pkg::*;
 `include "npu_stub_smoke_test.sv"
 `include "npu_stub_rand_test.sv"
 `include "npu_stub_corner_test.sv"
+`include "npu_bnn_base_test.sv"
+`include "npu_bnn_smoke_test.sv"
+`include "npu_bnn_rand_test.sv"
+`include "npu_bnn_corner_test.sv"
 endpackage
