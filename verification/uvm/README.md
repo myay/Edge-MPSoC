@@ -9,9 +9,9 @@ UVM environment of the Edge-MPSoC, running on Verilator. It contains
   reference model of the accelerator. Functional coverage shows which kinds of
   jobs were exercised;
 * two accelerators checked with it: the **stub** (+1 per 32-bit half) and the
-  **BNN core** in the configuration of the layout candidate "WS 16/128"
-  (weight stationary, M = 16 units of N = 128 XNORs, split SRAMs, input
-  buffer, weight prefetch);
+  **BNN core** in each of the five layout candidates of the paper (OS 8/64,
+  WS 8/64, WS 8/128 split+xbuf+wpre, WS 16/64 split+wpre, WS 16/128
+  split+xbuf+wpre; M units of N XNORs);
 * a **regression script** that runs all tests with several random seeds and
   merges their coverage.
 
@@ -147,16 +147,27 @@ Without `+UVM_TESTNAME`, the default test of `soc_uvm_tb.sv` runs
 ./run_soc_tb.sh uvm +UVM_TESTNAME=<test_name>
 ./run_soc_tb.sh uvm +UVM_TESTNAME=<test_name> wf      # with waveforms
 ./run_soc_tb.sh uvm debug +UVM_TESTNAME=<test_name>   # with the RTL debug prints
-./run_soc_tb.sh uvm bnn +UVM_TESTNAME=npu_bnn_rand_test   # BNN core WS 16/128
+./run_soc_tb.sh uvm bnn +UVM_TESTNAME=npu_bnn_rand_test         # BNN core WS 16/128
+./run_soc_tb.sh uvm bnn_os8x64 +UVM_TESTNAME=npu_bnn_rand_test  # another layout candidate
 ```
 
 The UVM testbench has the **stub** in the NPU wrapper by default (build in
-`obj_dir_uvm/`). `bnn` builds it with the BNN core WS 16/128
-(`-GNpuBnn=1 -GBnnM=16 -GBnnN=128 -GBnnDataflow=1 -GBnnSplit=1 -GBnnXbuf=1
--GBnnWpre=1`, build in `obj_dir_uvm_bnn/`). Other configurations: pass the
-parameters of `soc_uvm_tb` with `-G`. The `npu_stub_*` tests need the stub
-build, the `npu_bnn_*` tests the BNN build (they stop with a message
-otherwise).
+`obj_dir_uvm/`). A BNN option builds it with the BNN core in one of the layout
+candidates of the paper (build in `obj_dir_uvm_<option>/`):
+
+| Option | Candidate | Parameters |
+| --- | --- | --- |
+| `bnn_os8x64` | OS 8/64 (reference, 1 SRAM) | `-GBnnM=8 -GBnnN=64 -GBnnDataflow=0` |
+| `bnn_ws8x64` | WS 8/64 (no change to the SoC) | `-GBnnM=8 -GBnnN=64 -GBnnDataflow=1` |
+| `bnn_ws8x128` | WS 8/128 split+xbuf+wpre | `-GBnnM=8 -GBnnN=128 -GBnnDataflow=1 -GBnnSplit=1 -GBnnXbuf=1 -GBnnWpre=1` |
+| `bnn_ws16x64` | WS 16/64 split+wpre | `-GBnnM=16 -GBnnN=64 -GBnnDataflow=1 -GBnnSplit=1 -GBnnWpre=1` |
+| `bnn_ws16x128`, `bnn` | WS 16/128 split+xbuf+wpre | `-GBnnM=16 -GBnnN=128 -GBnnDataflow=1 -GBnnSplit=1 -GBnnXbuf=1 -GBnnWpre=1` |
+
+Each option also sets `-GNpuBnn=1`. Other configurations: pass the
+parameters of `soc_uvm_tb` with `-G` (`N` >= 64, the descriptor generator
+needs whole bus words). The `npu_stub_*` tests need the stub build, the
+`npu_bnn_*` tests a BNN build (they stop with a message otherwise); the BNN
+tests take M, N, dataflow, ... from the build.
 
 | Argument | Effect |
 | --- | --- |
@@ -166,7 +177,7 @@ otherwise).
 | `+UVM_VERBOSITY=UVM_HIGH` | also print every AXI burst of the NPU monitors |
 | `debug` | compiles the RTL debug prints and the crossbar protocol checker in (`-DDEBUG_PRINT`, needs a rebuild) |
 | `wf` | dumps the waveform (`+WAVES`) and opens `obj_dir_uvm/dump.fst` in Surfer; without it, no waveform is written |
-| `bnn` | BNN core WS 16/128 instead of the stub (build in `obj_dir_uvm_bnn/`) |
+| `bnn`, `bnn_<candidate>` | BNN core in a layout candidate instead of the stub (table above) |
 | `-G<param>=<value>` | parameter of the top module, e.g. `-GBnnM=8` |
 
 A test is found by name only if it is registered with
@@ -182,7 +193,7 @@ A test is found by name only if it is registered with
 | `npu_stub_corner_test` | directed corner cases found as coverage holes: one beat, one byte, 4 KiB crossings (read and write), the longest job, all-ones data |
 | `npu_bnn_smoke_test` | one fixed BNN job (C = 3, G = 2, D = 3) on the BNN core |
 | `npu_bnn_rand_test` | `NUM_JOBS` random BNN jobs: layer size (C, G, D), placement in the SRAMs, data patterns and thresholds |
-| `npu_bnn_corner_test` | directed BNN jobs: smallest job, largest weight block (across 4 KiB), full input buffer with all accumulators, 8 groups, partial result word, thresholds at the decision boundary and at the extremes |
+| `npu_bnn_corner_test` | directed BNN jobs, sized from the configuration: smallest job, largest weight block (across 4 KiB), largest D (WS: all accumulators; with input buffer: buffer full), 8 groups, partial result word, thresholds at the decision boundary and at the extremes |
 
 Examples:
 
@@ -229,9 +240,9 @@ Bins that are not hit show which cases the tests have not exercised yet: run
 more jobs or other seeds, or add a directed job for them. Example: random jobs
 never produced a write buffer across a 4 KiB boundary (the solver's choice of
 solutions is not uniform), so `npu_stub_corner_test` adds that job directly.
-The same happened for the BNN core: 20 random jobs never produced the largest
-weight block (C = 31) or a full input buffer (C * D = 256);
-`npu_bnn_corner_test` adds both.
+The same happened for the BNN core: per layout candidate, 30 random jobs left
+1 to 3 bins empty (largest C, largest D, one column, full input buffer);
+`npu_bnn_corner_test` adds them.
 
 ### Regression
 
@@ -242,41 +253,51 @@ verification/uvm/scripts/regress.sh 10 50 20   # 10 seeds: 50 stub jobs, 20 BNN 
 
 The script
 
-1. builds the model twice, with the stub and with the BNN core
-   (`run_soc_tb.sh uvm [bnn]`, logs in `regress_out/build_{stub,bnn}.log`);
+1. builds the model with the stub and with the BNN core in each of the five
+   layout candidates (`run_soc_tb.sh uvm [bnn_<candidate>]`, logs in
+   `regress_out/build_*.log`; `BNN_CFGS="bnn_ws16x128"` limits the BNN builds);
 2. runs `soc_sram_read_write_test`, `npu_stub_smoke_test`,
    `npu_stub_corner_test` and `npu_stub_rand_test` with seeds 1..N on the stub
    build, and `npu_bnn_smoke_test`, `npu_bnn_corner_test` and
-   `npu_bnn_rand_test` with seeds 1..N on the BNN build, each in its own
+   `npu_bnn_rand_test` with seeds 1..N on each BNN build, each in its own
    folder `regress_out/<run>/` (`sim.log`, `coverage.dat`);
 3. prints one PASS/FAIL line per run (PASS: report summary reached, 0
    `UVM_ERROR`, 0 `UVM_FATAL`) and the merged coverage of all runs;
 4. exits with 0 if all runs pass and 1 otherwise, so it can be used in CI.
 
 ```text
-run            result details
-soc_sram       PASS   -
-npu_smoke      PASS   1 job(s) checked: 1 PASS, 0 FAIL
-npu_corner     PASS   6 job(s) checked: 6 PASS, 0 FAIL
-npu_rand_s1    PASS   20 job(s) checked: 20 PASS, 0 FAIL
-npu_rand_s2    PASS   20 job(s) checked: 20 PASS, 0 FAIL
-bnn_smoke      PASS   1 job(s) checked: 1 PASS, 0 FAIL
-bnn_corner     PASS   9 job(s) checked: 9 PASS, 0 FAIL
-bnn_rand_s1    PASS   10 job(s) checked: 10 PASS, 0 FAIL
-bnn_rand_s2    PASS   10 job(s) checked: 10 PASS, 0 FAIL
+run                result details
+soc_sram           PASS   -
+npu_smoke          PASS   1 job(s) checked: 1 PASS, 0 FAIL
+npu_corner         PASS   6 job(s) checked: 6 PASS, 0 FAIL
+npu_rand_s1        PASS   20 job(s) checked: 20 PASS, 0 FAIL
 ...
-total              100.0 %  (40/40 bins)
+os8x64_smoke       PASS   1 job(s) checked: 1 PASS, 0 FAIL
+os8x64_corner      PASS   9 job(s) checked: 9 PASS, 0 FAIL
+os8x64_rand_s1     PASS   10 job(s) checked: 10 PASS, 0 FAIL
+...
+ws16x128_rand_s3   PASS   10 job(s) checked: 10 PASS, 0 FAIL
 
-REGRESSION PASSED (9 runs)
+merged coverage of 31 runs
+...
+total              100.0 %  (39/39 bins)
+
+REGRESSION PASSED (31 runs)
 ```
 
-(`regress.sh 2 20 10`: about 2.5 minutes on a 48-core machine, both builds included.)
+(`regress.sh 3 20 10`: about 8 minutes on a 48-core machine, six builds included.)
+The merged coverage can hide a hole of one candidate; the coverage of one
+candidate alone:
+
+```bash
+python3 verification/uvm/scripts/cov_report.py regress_out/ws8x64_*/coverage.dat
+```
 
 A failing random run is reproduced with its seed:
 
 ```bash
 ./run_soc_tb.sh uvm +UVM_TESTNAME=npu_stub_rand_test +NUM_JOBS=20 +verilator+seed+3
-./run_soc_tb.sh uvm bnn +UVM_TESTNAME=npu_bnn_rand_test +NUM_JOBS=10 +verilator+seed+3
+./run_soc_tb.sh uvm bnn_ws8x64 +UVM_TESTNAME=npu_bnn_rand_test +NUM_JOBS=10 +verilator+seed+3
 ```
 
 ## NPU environment
@@ -340,6 +361,7 @@ set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_typ
 | `accel/bnn/` | accelerator-specific part for the BNN core: configuration, workload, sequence, reference model, observer, scoreboard, coverage |
 | `tests/` | tests and `test_pkg.sv` |
 | `scripts/` | `regress.sh` (regression), `cov_report.py` (coverage report, merges several runs) |
+| `results/` | results of verification runs, e.g. the BNN layout candidates |
 | `uvm.f` | file list of the UVM mode |
 
 ### Where new files go
@@ -519,7 +541,7 @@ and the result is shorter than the input. What was written for it
 | `bnn_observer` | `npu_observer` | job starts with `BNN_CTRL`, ends when all result beats are written |
 | `bnn_scoreboard` | `npu_scoreboard` | `collect_inputs()`: weight block and inputs completely read, nothing else, repeated reads equal, number of read beats as the dataflow needs (inputs once with XBUF) |
 | `bnn_ref_model` | `npu_ref_model` | `out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]`, written from the specification, decoded from the words read from memory |
-| `bnn_coverage` | `npu_coverage` | C, G, D, input buffer fill, result all 0 / all 1 / mixed, partial result word, result SRAM, weight block across 4 KiB |
+| `bnn_coverage` | `npu_coverage` | C, G, D relative to the limits of the configuration, result all 0 / all 1 / mixed, partial result word, weight block across 4 KiB; input buffer fill and result SRAM in own covergroups, sampled only if the build has the input buffer or split SRAMs |
 
 `npu_bnn_base_test` selects the four classes with factory overrides and
 checks that the build has the BNN core. Unchanged: agent, monitors (a third
@@ -528,20 +550,24 @@ scoreboard, the regression and the coverage report. The generic classes got
 the hooks listed above (observer, scoreboard read side, sequence steps), with
 no change in behaviour for the stub.
 
-Results (WS 16/128, split, xbuf, wpre): smoke, corner (9 jobs) and random
-jobs pass; the random jobs left two coverage bins empty (largest weight block,
-full input buffer), which the corner test closes. Fault injection, each
-change made on purpose and reverted:
+Results: all five layout candidates of the paper pass the smoke test, the
+corner test (9 jobs) and the random test (3 seeds x 10 jobs), and each
+candidate reaches all of its coverage bins (`regress.sh 3 20 10`). Random
+jobs alone left 1 to 3 bins per candidate empty (largest C, largest D, one
+column, full input buffer), which the corner test closes. Fault injection,
+each change made on purpose and reverted:
 
-* binarization `acc >= 0` instead of `acc > 0` in `bnn_core.sv`: 7 of 9 corner
-  jobs and 12 of 20 random jobs fail (the boundary jobs fail first);
-* input DMA address off by 16 bytes in `npu_wrapper.sv`: the smoke job fails
-  with "read beat ... outside" / "not read" and wrong result words.
+* binarization `acc >= 0` instead of `acc > 0` in `bnn_core.sv`: WS 16/128:
+  6 of 9 corner jobs and 11 of 20 random jobs fail; OS 8/64: 5 of 9 corner
+  jobs fail (the boundary jobs fail first);
+* input DMA address off by 16 bytes in `npu_wrapper.sv` (WS 16/128): the
+  smoke job fails with "read beat ... outside" / "not read" and wrong result
+  words.
 
-Only this configuration has been verified at SoC level so far; other
-configurations build with `-G` parameters, but their workload limits (OS:
-input buffer, no generator for `N` < 64, weight buffer) are not all
-constrained yet.
+Summary with the regression output: `results/bnn_layout_candidates.md`.
+
+Not covered by the workload yet: the OS weight buffer (`BnnWbuf`) and
+configurations with `N` < 64 (no descriptor generator).
 
 ## Known tool limitations (Verilator 5.052)
 
