@@ -41,4 +41,5 @@ import uvm_pkg::*;
 `include "npu_base_test.sv"
 `include "npu_stub_smoke_test.sv"
 `include "npu_stub_rand_test.sv"
+`include "npu_stub_corner_test.sv"
 endpackage

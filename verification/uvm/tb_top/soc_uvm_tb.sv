@@ -22,9 +22,13 @@ module soc_uvm_tb;
    // ---------------------------
    // Waveform Dumping
    // ---------------------------
+   // only with the plusarg +WAVES (run_soc_tb.sh 'wf' passes it): dumping
+   // every signal slows long runs and regressions down a lot
    initial begin
-      $dumpfile("dump.fst");
-      $dumpvars(0, soc_uvm_tb);
+      if ($test$plusargs("WAVES")) begin
+         $dumpfile("dump.fst");
+         $dumpvars(0, soc_uvm_tb);
+      end
    end
 
    // ---------------------------
@@ -58,21 +62,21 @@ module soc_uvm_tb;
    // print every handshake
    // temporary check for step 1: print every handshake (removed in step 1b)
    /*
-   always @(posedge clk) begin
-      if (npu_cfg_vif.aw_valid && npu_cfg_vif.aw_ready)
-        $display("[%0t] CFG AW addr=%h", $time, npu_cfg_vif.aw_addr);
-      if (npu_cfg_vif.w_valid && npu_cfg_vif.w_ready)
-        $display("[%0t] CFG W  data=%h", $time, npu_cfg_vif.w_data);
-      if (npu_dat_vif.ar_valid && npu_dat_vif.ar_ready)
-        $display("[%0t] DAT AR addr=%h len=%0d id=%0d", $time, npu_dat_vif.ar_addr, npu_dat_vif.ar_len, npu_dat_vif.ar_id);
-      if (npu_dat_vif.r_valid && npu_dat_vif.r_ready)
-        $display("[%0t] DAT R  data=%h last=%b", $time, npu_dat_vif.r_data, npu_dat_vif.r_last);
-      if (npu_dat_vif.aw_valid && npu_dat_vif.aw_ready)
-        $display("[%0t] DAT AW addr=%h len=%0d", $time, npu_dat_vif.aw_addr, npu_dat_vif.aw_len);
-      if (npu_dat_vif.w_valid && npu_dat_vif.w_ready)
-	$display("[%0t] DAT W  data=%h last=%b", $time, npu_dat_vif.w_data, npu_dat_vif.w_last);
-      if (npu_dat_vif.b_valid && npu_dat_vif.b_ready)
-	$display("[%0t] DAT B  id=%0d resp=%0d", $time, npu_dat_vif.b_id, npu_dat_vif.b_resp);
+    always @(posedge clk) begin
+    if (npu_cfg_vif.aw_valid && npu_cfg_vif.aw_ready)
+    $display("[%0t] CFG AW addr=%h", $time, npu_cfg_vif.aw_addr);
+    if (npu_cfg_vif.w_valid && npu_cfg_vif.w_ready)
+    $display("[%0t] CFG W  data=%h", $time, npu_cfg_vif.w_data);
+    if (npu_dat_vif.ar_valid && npu_dat_vif.ar_ready)
+    $display("[%0t] DAT AR addr=%h len=%0d id=%0d", $time, npu_dat_vif.ar_addr, npu_dat_vif.ar_len, npu_dat_vif.ar_id);
+    if (npu_dat_vif.r_valid && npu_dat_vif.r_ready)
+    $display("[%0t] DAT R  data=%h last=%b", $time, npu_dat_vif.r_data, npu_dat_vif.r_last);
+    if (npu_dat_vif.aw_valid && npu_dat_vif.aw_ready)
+    $display("[%0t] DAT AW addr=%h len=%0d", $time, npu_dat_vif.aw_addr, npu_dat_vif.aw_len);
+    if (npu_dat_vif.w_valid && npu_dat_vif.w_ready)
+    $display("[%0t] DAT W  data=%h last=%b", $time, npu_dat_vif.w_data, npu_dat_vif.w_last);
+    if (npu_dat_vif.b_valid && npu_dat_vif.b_ready)
+    $display("[%0t] DAT B  id=%0d resp=%0d", $time, npu_dat_vif.b_id, npu_dat_vif.b_resp);
    end
     */
    

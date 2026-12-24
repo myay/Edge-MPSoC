@@ -5,11 +5,13 @@
 #./run_soc_tb.sh uvm             # UVM, default test from soc_uvm_tb.sv
 #./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
 #./run_soc_tb.sh uvm debug       # with the RTL debug prints (DEBUG_PRINT)
+#verification/uvm/scripts/regress.sh 5 20   # UVM regression: 5 seeds x 20 jobs
 
 rm -rf obj_dir
 
 # Set PULP_AXI_PATH if not already set in the environment
-export UVM_HOME="/home/mikail/digital-design/uvm/uvm-verilator/src"
+# an UVM_HOME set in the environment takes precedence over this default
+export UVM_HOME="${UVM_HOME:-/home/mikail/digital-design/uvm/uvm-verilator/src}"
 
 mode="tb"
 vflags=()   # extra Verilator options (mode, debug)
@@ -29,7 +31,7 @@ wave=0
 plusargs=()
 for a in "$@"; do
     case "$a" in
-        wf)    wave=1 ;;
+        wf)    wave=1; plusargs+=(+WAVES) ;;   # the UVM testbench dumps only with +WAVES
         debug) vflags+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
         +*)    plusargs+=("$a") ;;
     esac

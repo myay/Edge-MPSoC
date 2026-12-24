@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Print the functional coverage (covergroup bins) of a Verilator run.
+"""Print the functional coverage (covergroup bins) of one or more Verilator runs.
 
 Verilator writes the hit count of every covergroup bin to coverage.dat when
 the model is built with --coverage-user. This script groups the bins by
-covergroup and coverpoint and marks the bins that were never hit.
+covergroup and coverpoint and marks the bins that were never hit. With
+several files (e.g. one per regression run), the hit counts are added up:
+the result is the coverage of all runs together.
 
 Usage:
-    python3 verification/uvm/scripts/cov_report.py [coverage.dat]
+    python3 verification/uvm/scripts/cov_report.py [coverage.dat ...]
     (default: obj_dir_uvm/coverage.dat)
 """
 import sys
@@ -27,27 +29,32 @@ def parse(path):
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "obj_dir_uvm/coverage.dat"
-    points = OrderedDict()               # "group.coverpoint" -> [(bin, count)]
-    for hier, count in parse(path):
-        group_point, _, bin_name = hier.rpartition(".")
-        points.setdefault(group_point, []).append((bin_name, count))
+    paths = sys.argv[1:] or ["obj_dir_uvm/coverage.dat"]
+    points = OrderedDict()               # "group.coverpoint" -> {bin: count}
+    for path in paths:
+        for hier, count in parse(path):
+            group_point, _, bin_name = hier.rpartition(".")
+            bins = points.setdefault(group_point, OrderedDict())
+            bins[bin_name] = bins.get(bin_name, 0) + count
 
     if not points:
-        print(f"no covergroup bins in {path} (built with --coverage-user?)")
+        print(f"no covergroup bins in {' '.join(paths)} (built with --coverage-user?)")
         return 1
 
+    if len(paths) > 1:
+        print(f"merged coverage of {len(paths)} runs")
     total = hit = 0
     for group_point, bins in points.items():
-        n_hit = sum(1 for _, c in bins if c > 0)
+        n_hit = sum(1 for c in bins.values() if c > 0)
         total += len(bins)
         hit += n_hit
         name = group_point.split(".")[-1]
         print(f"{name:<16} {100.0 * n_hit / len(bins):5.1f} %  ({n_hit}/{len(bins)} bins)")
-        for bin_name, count in bins:
+        for bin_name, count in bins.items():
             mark = "" if count > 0 else "   <-- not hit"
             print(f"    {bin_name:<20} {count:6d}{mark}")
-            print(f"{'total':<16} {100.0 * hit / total:5.1f} %  ({hit}/{total} bins)")
+    # after both loops: one total line
+    print(f"{'total':<16} {100.0 * hit / total:5.1f} %  ({hit}/{total} bins)")
     return 0
 
 
