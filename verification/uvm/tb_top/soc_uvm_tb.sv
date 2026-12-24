@@ -1,4 +1,5 @@
 `include "uvm_macros.svh"
+`include "axi_mon_connect.svh"
 import uvm_pkg::*;
 import test_pkg::*; // Import package containing tests and environment
 
@@ -7,23 +8,27 @@ module soc_uvm_tb;
    // Clock & Reset Generation
    // ---------------------------
    logic clk;
-   logic rst_n_spi;
+   logic rst_n;
 
    initial clk = 0;
    always #5 clk = ~clk;
 
    initial begin
-      rst_n_spi = 1'b0;
+      rst_n = 1'b0;
       repeat (10) @(posedge clk);
-      rst_n_spi = 1'b1;
+      rst_n = 1'b1;
    end
 
    // ---------------------------
    // Waveform Dumping
    // ---------------------------
+   // only with the plusarg +WAVES (run_soc_tb.sh 'wf' passes it): dumping
+   // every signal slows long runs and regressions down a lot
    initial begin
-      $dumpfile("dump.fst");
-      $dumpvars(0, tb_top);
+      if ($test$plusargs("WAVES")) begin
+         $dumpfile("dump.fst");
+         $dumpvars(0, soc_uvm_tb);
+      end
    end
 
    // ---------------------------
@@ -44,6 +49,37 @@ module soc_uvm_tb;
 		       .ext_mst_req  (i_soc.i_cpu_bfm.ext_mst_req_o),
 		       .ext_mst_resp (i_soc.i_cpu_bfm.ext_mst_resp_i)
 		       );
+
+   // ---------------------------
+   // Passive monitors on the two AXI ports of the NPU wrapper
+   // ---------------------------
+   axi_mon_if npu_cfg_vif (.clk(clk), .rst_n(rst_n));   // CPU -> NPU registers
+   axi_mon_if npu_dat_vif (.clk(clk), .rst_n(rst_n));   // NPU DMAs -> SRAM
+   // connect axi signals in soc (dut) with virtual interfaces
+   `AXI_MON_CONNECT(npu_cfg_vif, i_soc.i_npu_top.slv_req_i, i_soc.i_npu_top.slv_resp_o)
+   `AXI_MON_CONNECT(npu_dat_vif, i_soc.i_npu_top.mst_req_o, i_soc.i_npu_top.mst_resp_i)
+
+   // print every handshake
+   // temporary check for step 1: print every handshake (removed in step 1b)
+   /*
+    always @(posedge clk) begin
+    if (npu_cfg_vif.aw_valid && npu_cfg_vif.aw_ready)
+    $display("[%0t] CFG AW addr=%h", $time, npu_cfg_vif.aw_addr);
+    if (npu_cfg_vif.w_valid && npu_cfg_vif.w_ready)
+    $display("[%0t] CFG W  data=%h", $time, npu_cfg_vif.w_data);
+    if (npu_dat_vif.ar_valid && npu_dat_vif.ar_ready)
+    $display("[%0t] DAT AR addr=%h len=%0d id=%0d", $time, npu_dat_vif.ar_addr, npu_dat_vif.ar_len, npu_dat_vif.ar_id);
+    if (npu_dat_vif.r_valid && npu_dat_vif.r_ready)
+    $display("[%0t] DAT R  data=%h last=%b", $time, npu_dat_vif.r_data, npu_dat_vif.r_last);
+    if (npu_dat_vif.aw_valid && npu_dat_vif.aw_ready)
+    $display("[%0t] DAT AW addr=%h len=%0d", $time, npu_dat_vif.aw_addr, npu_dat_vif.aw_len);
+    if (npu_dat_vif.w_valid && npu_dat_vif.w_ready)
+    $display("[%0t] DAT W  data=%h last=%b", $time, npu_dat_vif.w_data, npu_dat_vif.w_last);
+    if (npu_dat_vif.b_valid && npu_dat_vif.b_ready)
+    $display("[%0t] DAT B  id=%0d resp=%0d", $time, npu_dat_vif.b_id, npu_dat_vif.b_resp);
+   end
+    */
+   
    // ---------------------------
    // DUT Instantiation
    // ---------------------------
@@ -53,7 +89,7 @@ module soc_uvm_tb;
 	 .SocIdWidth   ( 4  )
 	 ) i_soc (
 		  .clk_i       ( clk       ),
-		  .rst_ni      ( rst_n_spi ),
+		  .rst_ni      ( rst_n ),
 
 		  .test_mode_i ( test_mode ),
 		  .spi_sclk_i  ( spi_sclk  ),
@@ -73,8 +109,10 @@ module soc_uvm_tb;
    // UVM Bootstrapper
    // ---------------------------
    initial begin
-      // Publish the virtual interface handle to uvm_config_db
+      // Publish the virtual interface handles to uvm_config_db
       uvm_config_db#(virtual cpu_bfm_if)::set(null, "*", "vif", bfm_vif);
+      uvm_config_db#(virtual axi_mon_if)::set(null, "*", "npu_cfg_vif", npu_cfg_vif);
+      uvm_config_db#(virtual axi_mon_if)::set(null, "*", "npu_dat_vif", npu_dat_vif);
 
       // Kicks off UVM phase manager (test name can be passed via command line +UVM_TESTNAME=soc_dma_test)
       //run_test("base_test");
