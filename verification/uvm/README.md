@@ -201,6 +201,29 @@ more jobs or other seeds, or add a directed job for them. Example: random jobs
 never produced a write buffer across a 4 KiB boundary (the solver's choice of
 solutions is not uniform), so `npu_stub_corner_test` adds that job directly.
 
+### Code coverage of the own RTL
+
+```bash
+./run_soc_tb.sh uvm cov +UVM_TESTNAME=npu_stub_rand_test       # one test
+python3 verification/uvm/scripts/code_cov_report.py            # obj_dir_uvm/coverage.dat
+python3 verification/uvm/scripts/code_cov_report.py -u a/coverage.dat b/coverage.dat   # merged, with the uncovered points
+verilator_coverage --annotate annotated --annotate-min 1 obj_dir_uvm/coverage.dat     # annotated sources
+```
+
+`cov` builds with `--coverage-line --coverage-toggle` and
+`verification/uvm/code_coverage.vlt`, which instruments only the own RTL
+(`soc.sv`, NPU wrapper, data sampler, SRAM node, PicoRV32 AXI wrapper and the
+generated register blocks); third-party IP (PULP `axi`/`common_cells`, DMA
+engines, PicoRV32 core, SPI slave), the CPU BFM, the testbenches and UVM are
+excluded. Per file: statement blocks, branches (if/else, case) and toggles
+(every bit 0->1 and 1->0). The regression builds with `cov` and prints the
+code coverage of all runs; annotated sources are in `regress_out/annotated/`.
+
+Code coverage complements functional coverage: it shows RTL that no test
+exercised (e.g. the data sampler, which no UVM test uses yet), but not whether
+results were checked. Toggle coverage of wide AXI fields (address high bits,
+IDs, `prot`, `qos`) stays low by design; read it per signal (`-u`).
+
 ### Regression
 
 ```bash

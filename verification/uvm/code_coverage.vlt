@@ -1,0 +1,17 @@
+`verilator_config
+// Code coverage (line, branch, toggle) only for the own RTL of the SoC:
+//   modules/soc_top/soc.sv, modules/npu_wrapper/, modules/data_sampler_wrapper/,
+//   modules/sram_node/, modules/picorv32/cpu_picorv32_axi.sv
+// Everything else is not instrumented (a 'coverage_on' after a global
+// 'coverage_off' does not switch it on again, so the files are excluded one
+// by one): third-party IP, the CPU BFM, the testbench, UVM and the simulator
+// library.
+coverage_off -file "deps/*"                       // PULP axi, common_cells
+coverage_off -file "*modules/dma/*"               // AXI DMA engines (A. Forencich)
+coverage_off -file "*modules/picorv32/picorv32.v" // PicoRV32 core (C. Wolf)
+coverage_off -file "*modules/spi/*"               // PULP AXI SPI slave
+coverage_off -file "*modules/cpu_bfm/*"           // CPU bus functional model (testbench)
+coverage_off -file "*modules/soc_top/soc_tb.sv"   // directed testbench
+coverage_off -file "*verification/*"              // UVM environment
+coverage_off -file "*uvm*"                        // UVM library ($UVM_HOME)
+coverage_off -file "*verilated_std.sv"            // simulator library

@@ -2,7 +2,8 @@
 # ============================================================================
 # UVM regression: builds the UVM testbench once, runs the directed tests and
 # the random NPU test with several seeds, prints one line per run and the
-# merged functional coverage of all runs.
+# merged functional coverage of all runs, and the code coverage of the own RTL
+# (blocks, branches, toggles; annotated sources in regress_out/annotated/).
 #
 # Usage (from anywhere in the repository):
 #   verification/uvm/scripts/regress.sh [num_seeds] [jobs_per_seed]
@@ -29,7 +30,7 @@ mkdir -p "$out"
 
 # ---- 1. build once (run_soc_tb.sh builds and runs the default test) ----
 echo "Building the UVM testbench ..."
-if ! ./run_soc_tb.sh uvm +UVM_NO_RELNOTES > "$out/build.log" 2>&1 || [ ! -x "$sim" ]; then
+if ! ./run_soc_tb.sh uvm cov +UVM_NO_RELNOTES > "$out/build.log" 2>&1 || [ ! -x "$sim" ]; then
     echo "BUILD FAILED, see $out/build.log"
     exit 1
 fi
@@ -68,6 +69,14 @@ done
 # ---- 4. merged coverage of all runs ----
 echo
 python3 "$root/verification/uvm/scripts/cov_report.py" "$out"/*/coverage.dat
+
+# ---- 5. code coverage of the own RTL (all runs together) ----
+echo
+python3 "$root/verification/uvm/scripts/code_cov_report.py" "$out"/*/coverage.dat
+# annotated sources: every line with its hit count, uncovered points marked
+verilator_coverage --annotate "$out/annotated" --annotate-min 1 \
+		   "$out"/*/coverage.dat > "$out/annotate.log" 2>&1 &&
+    echo "annotated sources: $out/annotated/ (uncovered points with %)"
 
 echo
 if [ "$fails" -eq 0 ]; then

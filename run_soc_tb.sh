@@ -5,6 +5,7 @@
 #./run_soc_tb.sh uvm             # UVM, default test from soc_uvm_tb.sv
 #./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
 #./run_soc_tb.sh uvm debug       # with the RTL debug prints (DEBUG_PRINT)
+#./run_soc_tb.sh uvm cov         # with code coverage of the own RTL (obj_dir_uvm/coverage.dat)
 #verification/uvm/scripts/regress.sh 5 20   # UVM regression: 5 seeds x 20 jobs
 
 rm -rf obj_dir
@@ -23,7 +24,7 @@ case "${mode}" in
     tb)  tb_top_name=soc_tb;     filelists=(-f sources.f) ;;
     uvm) tb_top_name=soc_uvm_tb; filelists=(-f sources.f -f verification/uvm/uvm.f)
          vflags+=(--coverage-user) ;;   # covergroup bins -> obj_dir_uvm/coverage.dat
-    *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [+plusargs]"; exit 1 ;;
+    *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [cov] [+plusargs]"; exit 1 ;;
 esac
 
 # remaining arguments: "wf", "debug" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
@@ -33,6 +34,9 @@ for a in "$@"; do
     case "$a" in
         wf)    wave=1; plusargs+=(+WAVES) ;;   # the UVM testbench dumps only with +WAVES
         debug) vflags+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
+        # code coverage (blocks, branches, toggles) of the own RTL only, see
+        # verification/uvm/code_coverage.vlt; report: scripts/code_cov_report.py
+        cov)   vflags+=(--coverage-line --coverage-toggle verification/uvm/code_coverage.vlt) ;;
         +*)    plusargs+=("$a") ;;
     esac
 done
