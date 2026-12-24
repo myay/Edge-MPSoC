@@ -7,10 +7,13 @@ UVM environment of the Edge-MPSoC, running on Verilator. It contains
 * an **NPU environment**: NPU workloads run at SoC level, two passive
   monitors observe the AXI ports of the NPU wrapper, and every job is checked
   against a reference model of the accelerator. Functional coverage shows which
-  kinds of jobs were exercised.
+  kinds of jobs were exercised;
+* a **regression script** that runs all tests with several random seeds and
+  merges their coverage.
 
 The NPU environment is generic: for a new accelerator, only the reference
-model (and later the workload and coverage) has to be written.
+model (and, if needed, the workload and coverage) has to be written. See
+[Adding an accelerator](#adding-an-accelerator).
 
 ## Prerequisites
 
@@ -76,11 +79,14 @@ Check with `which z3`.
 
 ## Set `UVM_HOME`
 
-For the simulation script in this project, `UVM_HOME` must point to the UVM `src` directory:
+`UVM_HOME` must point to the UVM `src` directory:
 
 ```bash
 export UVM_HOME=/path/to/uvm-verilator/src
 ```
+
+`run_soc_tb.sh` uses this value; only if `UVM_HOME` is not set does it fall
+back to the default path written in the script.
 
 ## Required UVM workaround for Verilator 5.052
 
@@ -141,7 +147,7 @@ Without `+UVM_TESTNAME`, the default test of `soc_uvm_tb.sv` runs
 | `+verilator+seed+<n>` | random seed; the same seed gives the same jobs |
 | `+UVM_VERBOSITY=UVM_HIGH` | also print every AXI burst of the NPU monitors |
 | `debug` | compiles the RTL debug prints and the crossbar protocol checker in (`-DDEBUG_PRINT`, needs a rebuild) |
-| `wf` | opens the waveform (`obj_dir_uvm/dump.fst`) in Surfer |
+| `wf` | dumps the waveform (`+WAVES`) and opens `obj_dir_uvm/dump.fst` in Surfer; without it, no waveform is written |
 
 A test is found by name only if it is registered with
 `` `uvm_component_utils `` and included in `tests/test_pkg.sv`.
@@ -153,6 +159,7 @@ A test is found by name only if it is registered with
 | `soc_sram_read_write_test` | writes and reads the data SRAM through the CPU BFM; the SoC scoreboard compares with a golden memory |
 | `npu_stub_smoke_test` | one fixed NPU job (6 register writes, data from the SRAM init file) on the stub accelerator |
 | `npu_stub_rand_test` | `NUM_JOBS` random NPU jobs on the stub: random addresses, lengths (1–2048 bytes) and data patterns |
+| `npu_stub_corner_test` | directed corner cases found as coverage holes: one beat, one byte, 4 KiB crossings (read and write), the longest job, all-ones data |
 
 Examples:
 
@@ -172,11 +179,13 @@ UVM_ERROR :    0
 ### Functional coverage
 
 In `uvm` mode the model is built with `--coverage-user`; the hit count of every
-covergroup bin is written to `obj_dir_uvm/coverage.dat` (overwritten by the
-next run). Print it per bin:
+covergroup bin is written to `coverage.dat` in the directory the simulation
+runs in (`obj_dir_uvm/` for `run_soc_tb.sh`, overwritten by the next run).
+Print it per bin:
 
 ```bash
-python3 verification/uvm/scripts/cov_report.py
+python3 verification/uvm/scripts/cov_report.py                      # obj_dir_uvm/coverage.dat
+python3 verification/uvm/scripts/cov_report.py a/coverage.dat b/coverage.dat   # merged
 ```
 
 ```text
@@ -187,15 +196,52 @@ cp_len            80.0 %  (4/5 bins)
 total             88.2 %  (15/17 bins)
 ```
 
-Bins that are not hit show which cases the test has not exercised yet: run
-more jobs or other seeds, or add a directed workload for them.
+Bins that are not hit show which cases the tests have not exercised yet: run
+more jobs or other seeds, or add a directed job for them. Example: random jobs
+never produced a write buffer across a 4 KiB boundary (the solver's choice of
+solutions is not uniform), so `npu_stub_corner_test` adds that job directly.
+
+### Regression
+
+```bash
+verification/uvm/scripts/regress.sh            # 5 seeds x 20 jobs
+verification/uvm/scripts/regress.sh 10 50      # 10 seeds x 50 jobs
+```
+
+The script
+
+1. builds the model once (`run_soc_tb.sh uvm`, log in `regress_out/build.log`);
+2. runs `soc_sram_read_write_test`, `npu_stub_smoke_test`,
+   `npu_stub_corner_test` and `npu_stub_rand_test` with seeds 1..N, each in its
+   own folder `regress_out/<run>/` (`sim.log`, `coverage.dat`);
+3. prints one PASS/FAIL line per run (PASS: report summary reached, 0
+   `UVM_ERROR`, 0 `UVM_FATAL`) and the merged coverage of all runs;
+4. exits with 0 if all runs pass and 1 otherwise, so it can be used in CI.
+
+```text
+run            result details
+soc_sram       PASS   -
+npu_smoke      PASS   1 job(s) checked: 1 PASS, 0 FAIL
+npu_corner     PASS   6 job(s) checked: 6 PASS, 0 FAIL
+npu_rand_s1    PASS   20 job(s) checked: 20 PASS, 0 FAIL
+...
+total            100.0 %  (17/17 bins)
+
+REGRESSION PASSED (8 runs)
+```
+
+A failing random run is reproduced with its seed:
+
+```bash
+./run_soc_tb.sh uvm +UVM_TESTNAME=npu_stub_rand_test +NUM_JOBS=20 +verilator+seed+3
+```
 
 ## NPU environment
 
 ### Structure
 
 ```text
-                         npu_stub_rand_test / npu_stub_smoke_test  (extend npu_base_test)
+          npu_stub_rand_test / _smoke_test / _corner_test  (extend npu_base_test)
                                          │ sequences
                                          ▼
    CPU AXI agent (sequencer → driver) ─► CPU BFM ─► crossbar ─► NPU wrapper registers
@@ -215,7 +261,8 @@ more jobs or other seeds, or add a directed workload for them.
 
 1. A **sequence** (`npu_job_seq`) does what firmware would do: write the input
    data into the data SRAM, program the six NPU registers, and wait for the
-   job to complete.
+   job to complete. It randomizes a workload (`npu_workload`), unless the test
+   hands it a fixed one (`seq.wl = ...`, used by the corner test).
 2. Two **passive monitors** (`axi_port_monitor`, one class used twice) watch the
    configuration port and the data port of the NPU wrapper and report every
    complete AXI burst (`axi_mon_item`).
@@ -243,11 +290,11 @@ set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_typ
 | `tb_top/` | testbench top (`soc_uvm_tb.sv`), BFM interface |
 | `common/` | generic AXI monitor: interface, connect macro, item, monitor class |
 | `agents/cpu_axi_agent/` | CPU AXI agent (drives the CPU BFM) |
-| `agents/cpu_axi_agent/sequences/` | sequences: SRAM test, NPU smoke job, random NPU job |
+| `agents/cpu_axi_agent/sequences/` | sequences: SRAM test, NPU smoke job, NPU job (random or fixed workload) |
 | `env/` | SoC environment and scoreboard; NPU job, workload, observer, reference model base, scoreboard, coverage |
 | `accel/stub/` | accelerator-specific part for the stub: reference model |
 | `tests/` | tests and `test_pkg.sv` |
-| `scripts/` | `cov_report.py` (coverage report) |
+| `scripts/` | `regress.sh` (regression), `cov_report.py` (coverage report, merges several runs) |
 | `uvm.f` | file list of the UVM mode |
 
 ### Where new files go
@@ -257,21 +304,136 @@ set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_typ
 * **Interfaces, modules and packages**: add them to `uvm.f`.
 * **New folders**: add them to `uvm.f` as `+incdir+...`.
 
-## Adding an accelerator (preliminary)
+## Adding an accelerator
 
-The stub is the first example. For a new accelerator:
+The stub accelerator (adds 1 to each 32-bit half of every word) is the worked
+example. Everything that depends on the accelerator is in `accel/<name>/` and
+in the tests; monitors, observer, scoreboard and testbench stay unchanged.
 
-1. Create `accel/<name>/` and add it to `uvm.f` as `+incdir`.
-2. Write `<name>_ref_model extends npu_ref_model` and implement `predict()`:
-   it gets the words read by the read DMA and returns the words the write DMA
-   must write. Configuration registers of the accelerator are in `job.regs`.
-3. Include it in `test_pkg.sv` and select it in the test with
-   `set_type_override_by_type`.
-4. If the accelerator needs other input data or registers, extend
-   `npu_workload` and `npu_job_seq`; for accelerator-specific coverage, extend
-   `npu_coverage`.
+### What is generic and what is not
 
-Monitors, observer, scoreboard and the testbench stay unchanged.
+| Part | Generic? | For a new accelerator |
+| --- | --- | --- |
+| monitors, observer, `npu_job` | yes | nothing (accelerator registers are recorded in `job.regs`) |
+| `npu_scoreboard` | yes | nothing (compares DMA writes with the model's prediction) |
+| `npu_ref_model` | base class | **write a subclass** (required) |
+| `npu_workload`, `npu_job_seq` | DMA-level stimulus | extend if the input data or registers are special |
+| `npu_coverage` | DMA-level coverage | extend for accelerator-specific coverage |
+| tests | per accelerator | copy the stub tests and change the override |
+
+### Step 1: folder
+
+Create `verification/uvm/accel/<name>/` and add it to `uvm.f`, next to the stub:
+
+```text
++incdir+verification/uvm/accel/stub
++incdir+verification/uvm/accel/<name>
+```
+
+### Step 2: reference model (required)
+
+`predict()` gets the job and the words the read DMA read (one 64-bit word per
+beat, in address order). It returns the words the write DMA must write (one
+per beat, in address order). Template, `accel/<name>/<name>_ref_model.sv`:
+
+```systemverilog
+// ============================================================================
+// Class: <name>_ref_model
+// Reference model of the <name> accelerator: <what it computes>.
+// ============================================================================
+class <name>_ref_model extends npu_ref_model;
+   `uvm_object_utils(<name>_ref_model)
+
+   function new(string name = "<name>_ref_model");
+      super.new(name);
+   endfunction
+
+   virtual function npu_words_t predict(npu_job job, npu_words_t in);
+      npu_words_t out;
+      // configuration registers of the accelerator (offset in the NPU window),
+      // if any:  logic [31:0] mode = job.regs.exists('h18) ? job.regs['h18] : '0;
+      foreach (in[i]) begin
+         logic [63:0] w = in[i];
+         out.push_back(w);          // <-- replace with the function of the accelerator
+      end
+      return out;
+   endfunction
+endclass
+```
+
+Rules the scoreboard checks:
+
+* `out.size()` must equal the number of write beats, `(WDMA_LEN + 7) / 8`;
+  otherwise the job fails with "model predicts N words, WDMA_LEN gives M beats".
+* Only bytes with a write strobe are compared, so the unused bytes of a partial
+  last beat may have any value in `out`.
+* If the output has a different size than the input (e.g. a reduction), the
+  model computes it from `in` and the registers; `job.rdma_len` and
+  `job.wdma_len` give both lengths in bytes.
+
+### Step 3: tests
+
+Copy `npu_stub_smoke_test.sv` and `npu_stub_rand_test.sv` (and, once coverage
+shows holes, `npu_stub_corner_test.sv`) to `tests/npu_<name>_*_test.sv`. Rename
+the classes and change the override:
+
+```systemverilog
+virtual function void build_phase(uvm_phase phase);
+   set_type_override_by_type(npu_ref_model::get_type(), <name>_ref_model::get_type());
+   super.build_phase(phase);    // the override must come before this line
+endfunction
+```
+
+Include the model and the tests in `tests/test_pkg.sv`:
+
+```systemverilog
+`include "<name>_ref_model.sv"
+`include "npu_<name>_rand_test.sv"
+```
+
+and add the tests to the run list in `scripts/regress.sh`.
+
+### Step 4: build the RTL in
+
+Instantiate the accelerator in the NPU wrapper instead of the stub (RTL side,
+outside this folder) and run the smoke test first:
+
+```bash
+./run_soc_tb.sh uvm +UVM_TESTNAME=npu_<name>_smoke_test
+```
+
+A FAIL line of `npu_sb` shows the first differing byte (address, expected,
+actual). With `+UVM_VERBOSITY=UVM_MEDIUM` the observer prints every job with
+all its registers and bursts; with `wf` the waveform is written.
+
+### Step 5 (if needed): workload, sequence, coverage
+
+* **Input data:** if the accelerator needs special input (e.g. weights,
+  restricted values, a header), write `<name>_workload extends npu_workload`
+  with additional constraints and its own `post_randomize()`, and select it
+  in the test with a second override:
+  `set_type_override_by_type(npu_workload::get_type(), <name>_workload::get_type());`
+  `npu_job_seq` then randomizes the new class without a change.
+* **Registers and lengths:** `npu_job_seq` writes the same length to both DMAs
+  and programs only the six DMA registers. An accelerator with its own
+  configuration registers, or with an output length different from the input
+  length, needs an extended sequence (`<name>_job_seq extends npu_job_seq`).
+  Accelerator registers must be written **before** the DMA start, because the
+  observer takes the snapshot `job.regs` at the start.
+* **Timeout:** `npu_job_seq` reports an error if a job takes longer than
+  `timeout` (200 us); a slower accelerator sets `seq.timeout` in the test.
+* **Coverage:** write `<name>_coverage extends npu_coverage` with its own
+  covergroup (register values, data features) and select it with an override
+  of `npu_coverage`.
+
+### Checklist
+
+- [ ] `accel/<name>/` created and in `uvm.f`
+- [ ] `<name>_ref_model` with `predict()`
+- [ ] tests with the factory override, included in `test_pkg.sv`
+- [ ] smoke test passes, then the random test with several seeds
+- [ ] coverage holes closed (more seeds or a corner test)
+- [ ] tests added to `regress.sh`, regression passes
 
 ## Known tool limitations (Verilator 5.052)
 
@@ -285,6 +447,8 @@ Monitors, observer, scoreboard and the testbench stay unchanged.
   as pragmas and cause a compile error.
 * **`$finish` after `uvm_fatal`** takes effect at the end of the time step, so a
   few messages can appear after the fatal.
+* **Waveforms (`--trace-fst`)** need the `lz4` development headers
+  (`liblz4-dev`) to build.
 
 ## Version summary
 
