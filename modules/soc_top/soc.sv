@@ -27,7 +27,9 @@ module soc #(
 	     parameter int unsigned BnnXbDepth  = 256,
 	     parameter bit          BnnWpre     = 0,     // WS + BnnSplit: weight prefetch
 	     parameter bit          BnnWbuf     = 0,     // OS: weight buffer in the BNN core
-	     parameter int unsigned BnnWbDepth  = 256
+	     parameter int unsigned BnnWbDepth  = 256,
+	     // accelerator in the NPU wrapper: "BNN" (bnn_core) or "STUB" (+1 placeholder)
+	     parameter string       NpuCore     = "BNN"
 	     )(
 	       input logic	  clk_i,
 	       input logic	  rst_ni,
@@ -345,6 +347,7 @@ module soc #(
    // Target 1: NPU Co-processor Configuration Port
    npu_wrapper #(
 		 .NumMasters      ( 1 ),
+		 .NpuCore         ( NpuCore ),
 		 .BnnM            ( BnnM ),
 		 .BnnN            ( BnnN ),
 		 .BnnDataflow     ( BnnDataflow ),
