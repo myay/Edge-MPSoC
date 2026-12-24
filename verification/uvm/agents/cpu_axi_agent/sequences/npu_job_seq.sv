@@ -3,36 +3,26 @@
 // Runs one NPU job through the CPU AXI agent, as firmware would:
 //   1. write the input data into the data SRAM
 //   2. program the read DMA and the write DMA (6 register writes)
-//   3. wait until the job is complete
+//   3. poll REG_STATUS until done = 1, check that the job finished without
+//      error, then clear done (write 1)
 // The workload is randomized here unless the test sets 'wl' before start().
-// Completion: the NPU has no status register (TRM erratum E1), so the
-// sequence waits for the global event "npu_job_done", which npu_observer
-// triggers when it has seen all DMA beats of the job.
+// Cross-check: when the status register reports done, npu_observer must
+// have seen all DMA beats of the job already (global event "npu_job_done").
+// A done before that would mean the status lies about the end of the job.
 // ============================================================================
-class npu_job_seq extends uvm_sequence #(axi_transaction);
+class npu_job_seq extends npu_reg_seq;
    `uvm_object_utils(npu_job_seq)
 
-   localparam bit [31:0] NPU_BASE = 32'h4000_0000;
-
    npu_workload wl;              // the job to run (null: randomize a new one)
-   time			 timeout = 200us; // error if the job does not complete in time
 
    function new(string name = "npu_job_seq");
       super.new(name);
    endfunction
 
-   // one 64-bit write through the CPU BFM
-   task write(logic [31:0] addr, logic [63:0] data);
-      axi_transaction req = axi_transaction::type_id::create("req");
-      start_item(req);
-      req.cmd  = AXI_WRITE;
-      req.addr = addr;
-      req.data = data;
-      finish_item(req);
-   endtask
-
    virtual task body();
-      uvm_event done_ev = uvm_event_pool::get_global("npu_job_done");
+      uvm_event    done_ev = uvm_event_pool::get_global("npu_job_done");
+      logic [31:0] st;
+      bit	   ok;
 
       if (wl == null) begin
          wl = npu_workload::type_id::create("wl");
@@ -45,26 +35,36 @@ class npu_job_seq extends uvm_sequence #(axi_transaction);
       foreach (wl.data[i])
         write(wl.src_addr + 8*i, wl.data[i]);
 
-      // clear the event before the job can complete, so that a completion
-      // during the register writes is not missed (wait_on() below returns
-      // at once if the event was triggered in the meantime)
+      // the previous job must be finished before a new one starts
+      status(st);
+      if (st[ST_BUSY] !== 1'b0)
+        `uvm_error(get_type_name(), {get_name(), ": NPU busy before the start: ", status2string(st)})
+
+      // clear the event before the job can complete (for the cross-check)
       done_ev.reset();
 
       // 2. registers: read DMA, then write DMA (as in the smoke test)
-      write(NPU_BASE + 'h00, wl.src_addr);
-      write(NPU_BASE + 'h04, wl.len);
-      write(NPU_BASE + 'h08, 1);
-      write(NPU_BASE + 'h0C, wl.dst_addr);
-      write(NPU_BASE + 'h10, wl.len);
-      write(NPU_BASE + 'h14, 1);
+      write(RDMA_ADDR, wl.src_addr);
+      write(RDMA_LEN,  wl.len);
+      write(RDMA_CTRL, 1);
+      write(WDMA_ADDR, wl.dst_addr);
+      write(WDMA_LEN,  wl.len);
+      write(WDMA_CTRL, 1);
 
-      // 3. wait for completion or timeout
-      fork
-         done_ev.wait_on();
-         #(timeout);
-      join_any
-      disable fork;
+      // 3. wait for done in the status register
+      wait_done(st, ok);
+      if (!ok) begin
+         `uvm_error(get_type_name(), $sformatf("%s: job did not complete within %0t (%s): %s",
+                                               get_name(), timeout, status2string(st), wl.convert2string()))
+         return;
+      end
       if (!done_ev.is_on())
-        `uvm_error(get_type_name(), $sformatf("%s: job did not complete within %0t: %s", get_name(), timeout, wl.convert2string()))
+        `uvm_error(get_type_name(), $sformatf("%s: status done, but the observer has not seen all DMA beats yet: %s",
+                                              get_name(), wl.convert2string()))
+      if (st[ST_BUSY] !== 1'b0 || st[ST_ERROR] !== 1'b0 || st[15:8] !== 8'h00)
+        `uvm_error(get_type_name(), {get_name(), ": unexpected status after the job: ", status2string(st)})
+
+      // clear done for the next job (write 1 to clear)
+      write(STATUS, 1 << ST_DONE);
    endtask
 endclass

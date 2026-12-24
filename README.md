@@ -61,6 +61,25 @@ peakrdl html data_sampler_wrapper_regs.rdl -o ./docs/register_map/
 peakrdl regblock data_sampler_wrapper_regs.rdl -o generated/ --cpuif axi4-lite-flat
 ```
 
+### NPU registers (base `0x4000_0000`, `npu_wrapper_regs.rdl`)
+
+| Offset | Register | Access | Description |
+| --- | --- | --- | --- |
+| `0x00` | `REG_RDMA_ADDR` | RW | read DMA source address (8-byte aligned) |
+| `0x04` | `REG_RDMA_LEN` | RW | read DMA length in bytes |
+| `0x08` | `REG_RDMA_CTRL` | W | write 1: start the read DMA |
+| `0x0C` | `REG_WDMA_ADDR` | RW | write DMA destination address (8-byte aligned) |
+| `0x10` | `REG_WDMA_LEN` | RW | write DMA length in bytes |
+| `0x14` | `REG_WDMA_CTRL` | W | write 1: start the write DMA |
+| `0x18` | `REG_STATUS` | R / W1C | bit 0 `busy`, bit 1 `done` (W1C), bit 2 `error` (W1C), bits 11:8 `rdma_err`, bits 15:12 `wdma_err` |
+
+A job: program and start both DMAs, poll `REG_STATUS` until `done` = 1,
+check `error`, then write `0x6` to clear `done` and `error`. `done` is set
+when the output is in memory (all write responses received) and also cleared
+by the next WDMA start. The error codes are those of the DMAs (0: none,
+4/5: read SLVERR/DECERR, 6/7: write SLVERR/DECERR). Start a new job only
+when `busy` = 0.
+
 ---
 
 ## Firmware Compilation

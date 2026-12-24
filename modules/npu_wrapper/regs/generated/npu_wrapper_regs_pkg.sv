@@ -5,7 +5,42 @@ package npu_wrapper_regs_pkg;
 
     localparam NPU_WRAPPER_REGS_DATA_WIDTH = 32;
     localparam NPU_WRAPPER_REGS_MIN_ADDR_WIDTH = 5;
-    localparam NPU_WRAPPER_REGS_SIZE = 'h18;
+    localparam NPU_WRAPPER_REGS_SIZE = 'h1c;
+
+    typedef struct {
+        logic next;
+    } npu_wrapper_regs__REG_STATUS__busy__in_t;
+
+    typedef struct {
+        logic hwclr;
+        logic hwset;
+    } npu_wrapper_regs__REG_STATUS__done__in_t;
+
+    typedef struct {
+        logic hwset;
+    } npu_wrapper_regs__REG_STATUS__error__in_t;
+
+    typedef struct {
+        logic [3:0] next;
+        logic we;
+    } npu_wrapper_regs__REG_STATUS__rdma_err__in_t;
+
+    typedef struct {
+        logic [3:0] next;
+        logic we;
+    } npu_wrapper_regs__REG_STATUS__wdma_err__in_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_STATUS__busy__in_t busy;
+        npu_wrapper_regs__REG_STATUS__done__in_t done;
+        npu_wrapper_regs__REG_STATUS__error__in_t error;
+        npu_wrapper_regs__REG_STATUS__rdma_err__in_t rdma_err;
+        npu_wrapper_regs__REG_STATUS__wdma_err__in_t wdma_err;
+    } npu_wrapper_regs__REG_STATUS__in_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_STATUS__in_t REG_STATUS;
+    } npu_wrapper_regs__in_t;
 
     typedef struct {
         logic [31:0] value;
