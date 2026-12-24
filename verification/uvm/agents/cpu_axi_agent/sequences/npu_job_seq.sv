@@ -8,6 +8,10 @@
 // Completion: the NPU has no status register (TRM erratum E1), so the
 // sequence waits for the global event "npu_job_done", which npu_observer
 // triggers when it has seen all DMA beats of the job.
+//
+// body() calls four virtual steps, so that an accelerator with other data or
+// registers extends this class and overrides only what differs:
+//   prepare() -> write_data() -> program_job() -> wait_done()
 // ============================================================================
 class npu_job_seq extends uvm_sequence #(axi_transaction);
    `uvm_object_utils(npu_job_seq)
@@ -31,40 +35,58 @@ class npu_job_seq extends uvm_sequence #(axi_transaction);
       finish_item(req);
    endtask
 
-   virtual task body();
-      uvm_event done_ev = uvm_event_pool::get_global("npu_job_done");
+   // a short description of the job for messages
+   virtual function string describe();
+      return wl.convert2string();
+   endfunction
 
+   // 0. the workload: random unless the test set 'wl'
+   virtual function void prepare();
       if (wl == null) begin
          wl = npu_workload::type_id::create("wl");
          if (!wl.randomize())
            `uvm_fatal(get_type_name(), {get_name(), ": randomization of the workload failed"})
       end
-      `uvm_info(get_type_name(), {get_name(), ": ", wl.convert2string()}, UVM_LOW)
+   endfunction
 
-      // 1. input data
+   // 1. input data into the data SRAM
+   virtual task write_data();
       foreach (wl.data[i])
         write(wl.src_addr + 8*i, wl.data[i]);
+   endtask
 
-      // clear the event before the job can complete, so that a completion
-      // during the register writes is not missed (wait_on() below returns
-      // at once if the event was triggered in the meantime)
-      done_ev.reset();
-
-      // 2. registers: read DMA, then write DMA (as in the smoke test)
+   // 2. registers: read DMA, then write DMA (as in the smoke test)
+   virtual task program_job();
       write(NPU_BASE + 'h00, wl.src_addr);
       write(NPU_BASE + 'h04, wl.len);
       write(NPU_BASE + 'h08, 1);
       write(NPU_BASE + 'h0C, wl.dst_addr);
       write(NPU_BASE + 'h10, wl.len);
       write(NPU_BASE + 'h14, 1);
+   endtask
 
-      // 3. wait for completion or timeout
+   // 3. wait for completion or timeout
+   virtual task wait_done(uvm_event done_ev);
       fork
          done_ev.wait_on();
          #(timeout);
       join_any
       disable fork;
       if (!done_ev.is_on())
-        `uvm_error(get_type_name(), $sformatf("%s: job did not complete within %0t: %s", get_name(), timeout, wl.convert2string()))
+        `uvm_error(get_type_name(), $sformatf("%s: job did not complete within %0t: %s", get_name(), timeout, describe()))
+   endtask
+
+   virtual task body();
+      uvm_event done_ev = uvm_event_pool::get_global("npu_job_done");
+
+      prepare();
+      `uvm_info(get_type_name(), {get_name(), ": ", describe()}, UVM_LOW)
+      write_data();
+      // clear the event before the job can complete, so that a completion
+      // during the register writes is not missed (wait_on() returns at once
+      // if the event was triggered in the meantime)
+      done_ev.reset();
+      program_job();
+      wait_done(done_ev);
    endtask
 endclass

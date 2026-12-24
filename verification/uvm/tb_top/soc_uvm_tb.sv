@@ -3,7 +3,20 @@
 import uvm_pkg::*;
 import test_pkg::*; // Import package containing tests and environment
 
-module soc_uvm_tb;
+// Parameters: the accelerator in the NPU wrapper and its configuration
+// (Verilator -G..., run_soc_tb.sh 'bnn' sets the WS 16/128 candidate).
+// Default: the stub accelerator, as for the npu_stub_* tests.
+module soc_uvm_tb #(
+   parameter bit          NpuBnn      = 0,     // 0: stub, 1: BNN core
+   parameter int unsigned BnnM        = 8,     // computing units
+   parameter int unsigned BnnN        = 64,    // XNOR gates per unit
+   parameter int unsigned BnnDataflow = 0,     // 0 OS, 1 WS
+   parameter int unsigned BnnR        = 64,    // WS: accumulators per unit (max. columns)
+   parameter bit          BnnSplit    = 0,     // input SRAM and second read DMA
+   parameter bit          BnnXbuf     = 0,     // WS: input buffer in the core
+   parameter int unsigned BnnXbDepth  = 256,   // input buffer depth (chunks)
+   parameter bit          BnnWpre     = 0      // WS + split: weight prefetch
+);
    // ---------------------------
    // Clock & Reset Generation
    // ---------------------------
@@ -58,6 +71,10 @@ module soc_uvm_tb;
    // connect axi signals in soc (dut) with virtual interfaces
    `AXI_MON_CONNECT(npu_cfg_vif, i_soc.i_npu_top.slv_req_i, i_soc.i_npu_top.slv_resp_o)
    `AXI_MON_CONNECT(npu_dat_vif, i_soc.i_npu_top.mst_req_o, i_soc.i_npu_top.mst_resp_i)
+   // second read DMA of the wrapper (BnnSplit: inputs from the input SRAM);
+   // without BnnSplit its port is tied to 0 and the monitor sees nothing
+   axi_mon_if npu_dx_vif (.clk(clk), .rst_n(rst_n));
+   `AXI_MON_CONNECT(npu_dx_vif, i_soc.i_npu_top.mst2_req_o, i_soc.i_npu_top.mst2_resp_i)
 
    // print every handshake
    // temporary check for step 1: print every handshake (removed in step 1b)
@@ -86,7 +103,16 @@ module soc_uvm_tb;
    soc #(
 	 .SocAddrWidth ( 32 ),
 	 .SocDataWidth ( 64 ),
-	 .SocIdWidth   ( 4  )
+	 .SocIdWidth   ( 4  ),
+	 .NpuCore      ( NpuBnn ? "BNN" : "STUB" ),
+	 .BnnM         ( BnnM ),
+	 .BnnN         ( BnnN ),
+	 .BnnDataflow  ( BnnDataflow ),
+	 .BnnR         ( BnnR ),
+	 .BnnSplit     ( BnnSplit ),
+	 .BnnXbuf      ( BnnXbuf ),
+	 .BnnXbDepth   ( BnnXbDepth ),
+	 .BnnWpre      ( BnnWpre )
 	 ) i_soc (
 		  .clk_i       ( clk       ),
 		  .rst_ni      ( rst_n ),
@@ -113,6 +139,18 @@ module soc_uvm_tb;
       uvm_config_db#(virtual cpu_bfm_if)::set(null, "*", "vif", bfm_vif);
       uvm_config_db#(virtual axi_mon_if)::set(null, "*", "npu_cfg_vif", npu_cfg_vif);
       uvm_config_db#(virtual axi_mon_if)::set(null, "*", "npu_dat_vif", npu_dat_vif);
+      uvm_config_db#(virtual axi_mon_if)::set(null, "*", "npu_dx_vif",  npu_dx_vif);
+      // hardware configuration for the tests (a BNN test checks that it runs
+      // on a BNN build and takes M, N, ... from here)
+      uvm_config_db#(int)::set(null, "*", "NpuBnn",      NpuBnn);
+      uvm_config_db#(int)::set(null, "*", "BnnM",        BnnM);
+      uvm_config_db#(int)::set(null, "*", "BnnN",        BnnN);
+      uvm_config_db#(int)::set(null, "*", "BnnDataflow", BnnDataflow);
+      uvm_config_db#(int)::set(null, "*", "BnnR",        BnnR);
+      uvm_config_db#(int)::set(null, "*", "BnnSplit",    BnnSplit);
+      uvm_config_db#(int)::set(null, "*", "BnnXbuf",     BnnXbuf);
+      uvm_config_db#(int)::set(null, "*", "BnnXbDepth",  BnnXbDepth);
+      uvm_config_db#(int)::set(null, "*", "BnnWpre",     BnnWpre);
 
       // Kicks off UVM phase manager (test name can be passed via command line +UVM_TESTNAME=soc_dma_test)
       //run_test("base_test");

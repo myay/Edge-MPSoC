@@ -8,6 +8,9 @@
 //                  prediction in all strobed bytes
 // One PASS/FAIL line per job, summary in report_phase.
 // Generic: the accelerator-specific part is only the reference model.
+// Step 1 is the virtual function collect_inputs(): an accelerator whose read
+// DMA does not read one contiguous range (e.g. a descriptor generator that
+// reads the same data several times) overrides it in a subclass.
 // receives npu_job objects per completed job
 // 
 // ============================================================================
@@ -51,23 +54,16 @@ class npu_scoreboard extends uvm_scoreboard;
       if (t.addr[2:0] !== 3'b000) fail($sformatf("burst addr=0x%08h: not 8-byte aligned", t.addr));
    endfunction
 
-   // called for every completed job
-   // It takes what the NPU read, asks the reference model what it should have written, and compares that with what it actually wrote:
-   // address, strobes and data, beat by beat.
-   function void write(npu_job job);
+   // ---- 1. read side: checks the read bursts of the job and returns the
+   // input words of the reference model. Here: one range RDMA_ADDR .. +len,
+   // every beat read exactly once, words in address order.
+   virtual function npu_words_t collect_inputs(npu_job job);
       logic [63:0] rd_mem[bit [31:0]];  // read data per beat address
-      bit	   wr_seen[bit [31:0]]; // beat addresses already written
-      npu_words_t  in_words, exp_words;
-      int unsigned n_in  = job.exp_beats(job.rdma_len);
-      int unsigned n_out = job.exp_beats(job.wdma_len);
-      bit [31:0]   w_end = job.wdma_addr + job.wdma_len[19:0];   // first byte after the range
+      npu_words_t  in_words;
+      int unsigned n_in = job.exp_beats(job.rdma_len);
 
-      errs    = 0;
-      cur_job = job.num;
-      if (job.rdma_addr[2:0] !== 3'b000 || job.wdma_addr[2:0] !== 3'b000)
-        fail("RDMA_ADDR or WDMA_ADDR not 8-byte aligned (unaligned mode is disabled)");
-
-      // ---- 1. read side: read words in address order ----
+      if (job.rdma_addr[2:0] !== 3'b000)
+        fail("RDMA_ADDR not 8-byte aligned (unaligned mode is disabled)");
       foreach (job.rd[k]) begin
          axi_mon_item t = job.rd[k];
          check_burst(t);
@@ -87,6 +83,25 @@ class npu_scoreboard extends uvm_scoreboard;
       end
       if (rd_mem.size() != n_in)
         fail($sformatf("%0d beats read, %0d expected (reads outside the range?)", rd_mem.size(), n_in));
+      return in_words;
+   endfunction
+
+   // called for every completed job
+   // It takes what the NPU read, asks the reference model what it should have written, and compares that with what it actually wrote:
+   // address, strobes and data, beat by beat.
+   function void write(npu_job job);
+      bit	   wr_seen[bit [31:0]]; // beat addresses already written
+      npu_words_t  in_words, exp_words;
+      int unsigned n_out = job.exp_beats(job.wdma_len);
+      bit [31:0]   w_end = job.wdma_addr + job.wdma_len[19:0];   // first byte after the range
+
+      errs    = 0;
+      cur_job = job.num;
+      if (job.wdma_addr[2:0] !== 3'b000)
+        fail("WDMA_ADDR not 8-byte aligned (unaligned mode is disabled)");
+
+      // ---- 1. read side ----
+      in_words = collect_inputs(job);
 
       // ---- 2. prediction ----
       exp_words = model.predict(job, in_words);
@@ -129,8 +144,8 @@ class npu_scoreboard extends uvm_scoreboard;
       // ---- result ----
       if (errs == 0) begin
          n_pass++;
-         `uvm_info(get_name(), $sformatf("job %0d PASS: %0d bytes read, %0d bytes written and checked",
-                                         job.num, job.rdma_len[19:0], job.wdma_len[19:0]), UVM_LOW)
+         `uvm_info(get_name(), $sformatf("job %0d PASS: %0d beats read, %0d bytes written and checked",
+                                         job.num, job.rd_beats(), job.wdma_len[19:0]), UVM_LOW)
       end else begin
          n_fail++;
          `uvm_error(get_name(), $sformatf("job %0d FAIL: %0d error(s)", job.num, errs))

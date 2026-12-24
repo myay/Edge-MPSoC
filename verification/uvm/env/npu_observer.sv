@@ -10,6 +10,11 @@
 // A job opens with the first DMA start (write of 1 to RDMA_CTRL or WDMA_CTRL)
 // and is complete when both DMAs were started and all beats were seen.
 // One job at a time (the DMAs hold one descriptor each).
+//
+// Accelerators that start their jobs differently (e.g. a start register and
+// a descriptor generator that issues the read transfers itself) extend this
+// class and override the three hooks reg_written(), job_complete() and
+// job_overrun(); the test selects the subclass with a factory override.
 // ============================================================================
 
 // Two analysis inputs of the same type in one class need two imp classes
@@ -57,8 +62,35 @@ class npu_observer extends uvm_component;
       off       = t.addr[15:0];         // offset inside the 64 KiB window
       val       = reg_value(t);
       regs[off] = val;
+      reg_written(off, val);
+   endfunction
+
+   // ---- hooks for accelerators (override in a subclass) ----
+   // a register was written: here the CPU-programmed DMA starts
+   virtual function void reg_written(bit [15:0] off, logic [31:0] val);
       if (off == RDMA_CTRL && val[0]) start_dma(1'b0);
       if (off == WDMA_CTRL && val[0]) start_dma(1'b1);
+   endfunction
+
+   // all data of the job seen?
+   virtual function bit job_complete(npu_job j);
+      return j.complete();
+   endfunction
+
+   // more beats than the job can have?
+   virtual function bit job_overrun(npu_job j);
+      return j.rd_beats() > j.exp_beats(j.rdma_len) ||
+             j.wr_beats() > j.exp_beats(j.wdma_len);
+   endfunction
+
+   // the open job, created on its first start
+   function npu_job open_job();
+      if (job == null) begin
+         job            = npu_job::type_id::create($sformatf("job%0d", num_jobs));
+         job.num        = num_jobs++;
+         job.start_time = $time;
+      end
+      return job;
    endfunction
 
    // 32-bit register value of a write. The register blocks of the SoC take
@@ -77,11 +109,7 @@ class npu_observer extends uvm_component;
    endfunction
 
    function void start_dma(bit is_wdma);
-      if (job == null) begin
-         job            = npu_job::type_id::create($sformatf("job%0d", num_jobs));
-         job.num        = num_jobs++;
-         job.start_time = $time;
-      end
+      void'(open_job());
       if (!is_wdma) begin
          if (job.rd_started)
            `uvm_error(get_name(), $sformatf("RDMA started again before job %0d finished", job.num))
@@ -107,11 +135,10 @@ class npu_observer extends uvm_component;
       if (t.is_write) job.wr.push_back(t);
       else            job.rd.push_back(t);
 
-      if (job.rd_beats() > job.exp_beats(job.rdma_len) ||
-          job.wr_beats() > job.exp_beats(job.wdma_len))
+      if (job_overrun(job))
         `uvm_error(get_name(), {"more DMA beats than programmed: ", job.convert2string()})
 
-      if (job.complete()) begin
+      if (job_complete(job)) begin
          job.end_time = $time;
          `uvm_info(get_name(), job.convert2string(), UVM_MEDIUM)
          ap.write(job);
