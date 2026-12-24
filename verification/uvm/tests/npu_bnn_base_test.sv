@@ -22,9 +22,9 @@ class npu_bnn_base_test extends npu_base_test;
       cfg = bnn_cfg::type_id::create("cfg");
       if (!cfg.load(this))
         `uvm_fatal(get_type_name(), "this test needs the BNN core in the NPU wrapper: build with ./run_soc_tb.sh uvm bnn ...")
-      if (!cfg.WS || cfg.N < 64)
-        `uvm_warning(get_type_name(), "only WS configurations with N >= 64 have been verified with this environment so far")
-      `uvm_info(get_type_name(), {"BNN core: ", cfg.convert2string()}, UVM_LOW)
+      if (cfg.N < 64)
+        `uvm_fatal(get_type_name(), "the descriptor generator needs N >= 64")
+      `uvm_info(get_type_name(), {"BNN core: ", cfg.name(), " (", cfg.convert2string(), ")"}, UVM_LOW)
       uvm_config_db#(bnn_cfg)::set(null, "*", "bnn_cfg", cfg);
 
       set_type_override_by_type(npu_ref_model::get_type(),  bnn_ref_model::get_type());
@@ -54,5 +54,29 @@ class npu_bnn_base_test extends npu_base_test;
       wl.wpat = wpat;  wl.xpat = xpat;  wl.thr_mode = thr;
       wl.post_randomize();
       return wl;
+   endfunction
+
+   // a directed workload placed automatically: weight block at the start of
+   // the data SRAM (+ woff), inputs after it (split: at the start of the input
+   // SRAM), result after the inputs, or after the weight block (dst_data = 1).
+   // Stops the test if the job does not fit into the SRAMs.
+   function bnn_workload place_job(int unsigned C, int unsigned G, int unsigned D,
+                                   bnn_pattern_e wpat = BPAT_RANDOM, bnn_pattern_e xpat = BPAT_RANDOM,
+                                   bnn_thr_e thr = THR_MEAN, bit [31:0] woff = 0, bit dst_data = 0);
+      bit [31:0]   waddr, xaddr, dst, wend, xend, oend;
+      int unsigned wb, xb, ob;
+      wb = cfg.wchunks(C, G) * cfg.wpc() * 8;
+      xb = cfg.xchunks(C, D) * cfg.wpc() * 8;
+      ob = cfg.owords(G, D) * 8;
+      waddr = cfg.DATA_SRAM + woff;
+      xaddr = cfg.SPLIT ? cfg.INPUT_SRAM : waddr + wb;
+      dst   = dst_data ? ((cfg.SPLIT ? waddr : xaddr) + (cfg.SPLIT ? wb : xb)) : xaddr + xb;
+      wend  = cfg.DATA_SRAM + cfg.SRAM_SIZE;
+      xend  = (cfg.SPLIT ? cfg.INPUT_SRAM : cfg.DATA_SRAM) + cfg.SRAM_SIZE;
+      oend  = (dst >= cfg.INPUT_SRAM) ? cfg.INPUT_SRAM + cfg.SRAM_SIZE : wend;
+      if (waddr + wb > wend || xaddr + xb > xend || dst + ob > oend)
+        `uvm_fatal(get_type_name(), $sformatf("corner job C=%0d G=%0d D=%0d does not fit into the SRAMs (%s)",
+                                              C, G, D, cfg.name()))
+      return make_job(C, G, D, waddr, xaddr, dst, wpat, xpat, thr);
    endfunction
 endclass

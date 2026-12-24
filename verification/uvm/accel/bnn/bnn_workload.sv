@@ -46,7 +46,7 @@ class bnn_workload extends uvm_sequence_item;
    constraint c_size {
       C inside {[1:31]};
       G inside {[1:8]};
-      ws  -> (D inside {[1:r]});              // WS: one accumulator per column
+      ws  -> (D inside {[1:r]} && D <= 64);   // WS: one accumulator per column
       !ws -> (D inside {[1:64]} && C * n <= 1024);   // OS: input buffer of BETA_MAX bits
       xbuf -> (C * D <= xbd);                 // input buffer holds the inputs of a job
       // no 'dist' on C, G, D: the sizes depend on each other (memory), and

@@ -44,6 +44,23 @@ class bnn_cfg extends uvm_object;
    function int unsigned xchunks(int unsigned C, int unsigned D); return C * D;              endfunction
    function int unsigned obits(int unsigned G, int unsigned D);   return G * M * D;          endfunction
    function int unsigned owords(int unsigned G, int unsigned D);  return (obits(G, D) + 63) / 64; endfunction
+   // limits of a job in the tests: largest C (OS: input buffer of BETA_MAX =
+   // 1024 bits; otherwise 31, the bound of bnn_workload) and largest D (WS: R
+   // accumulators; OS: 64)
+   function int unsigned cmax();
+      return WS ? 31 : ((1024 / N < 31) ? 1024 / N : 31);
+   endfunction
+   function int unsigned dmax();
+      return WS ? ((R < 64) ? R : 64) : 64;
+   endfunction
+   // short name of the configuration, e.g. "WS 16/128 split+xbuf+wpre"
+   function string name();
+      string v = "";
+      if (SPLIT) v = "split";
+      if (XBUF)  v = (v == "") ? "xbuf" : {v, "+xbuf"};
+      if (WPRE)  v = (v == "") ? "wpre" : {v, "+wpre"};
+      return $sformatf("%s %0d/%0d%s", WS ? "WS" : "OS", M, N, (v == "") ? "" : {" ", v});
+   endfunction
 
    virtual function string convert2string();
       return $sformatf("M=%0d N=%0d %s R=%0d split=%0d xbuf=%0d (depth %0d) wpre=%0d",
