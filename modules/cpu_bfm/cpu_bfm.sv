@@ -77,8 +77,10 @@ module cpu_bfm (
       req.w.strb   = '1;
       req.w.last   = 1'b1;
 
+`ifdef DEBUG_PRINT
       $display("[%0t] [BFM] WRITE LAUNCH | Addr: 0x%h | Data: 0x%h",
                $time, addr, data);
+`endif
 
       // Launch the transaction.
       @(negedge clk_i);
@@ -100,7 +102,9 @@ module cpu_bfm (
                if (ext_mst_req_o.aw_valid && ext_mst_resp_i.aw_ready) begin
                   aw_handshake_done = 1'b1;
                   req.aw_valid <= 1'b0;
+`ifdef DEBUG_PRINT
                   $display("[%0t] [BFM] AW Handshake Complete", $time);
+`endif
                end
                else begin
                   timeout++;
@@ -124,7 +128,9 @@ module cpu_bfm (
                if (ext_mst_req_o.w_valid && ext_mst_resp_i.w_ready) begin
                   w_handshake_done = 1'b1;
                   req.w_valid <= 1'b0;
+`ifdef DEBUG_PRINT
                   $display("[%0t] [BFM] W Handshake Complete", $time);
+`endif
                end
                else begin
                   timeout++;
@@ -156,8 +162,10 @@ module cpu_bfm (
             end
          end
 
+`ifdef DEBUG_PRINT
          $display("[%0t] [BFM] WRITE COMPLETE | B_RESP: %b",
                   $time, ext_mst_resp_i.b.resp);
+`endif
       end
 
       // Drop BREADY after the response handshake and before the next
@@ -190,7 +198,9 @@ module cpu_bfm (
 
       data = '0;
 
+`ifdef DEBUG_PRINT
       $display("[%0t] [BFM] READ LAUNCH | Addr: 0x%h", $time, addr);
+`endif
 
       // Initiate address phase.
       @(negedge clk_i);
@@ -205,7 +215,9 @@ module cpu_bfm (
             if (ext_mst_req_o.ar_valid && ext_mst_resp_i.ar_ready) begin
                req.ar_valid <= 1'b0;
                ar_done = 1'b1;
+`ifdef DEBUG_PRINT
                $display("[%0t] [BFM] AR Handshake Complete", $time);
+`endif
             end
             else begin
                timeout++;
@@ -230,8 +242,10 @@ module cpu_bfm (
             if (ext_mst_resp_i.r_valid && ext_mst_req_o.r_ready) begin
                data   = ext_mst_resp_i.r.data;
                r_done = 1'b1;
+`ifdef DEBUG_PRINT
                $display("[%0t] [BFM] READ COMPLETE | DATA=0x%h",
                         $time, data);
+`endif
             end
             else begin
                timeout++;

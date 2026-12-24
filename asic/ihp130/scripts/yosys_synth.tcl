@@ -24,6 +24,8 @@ set top        [env_or TOP       soc]
 set build_dir  [env_or BUILD_DIR "$flow_dir/build"]
 set pdk_root   [env_or PDK_ROOT  /opt/pdks]
 set clk_ps     [env_or CLK_PERIOD_PS 7000]
+# top-level parameters of soc, e.g. "BnnM=8 BnnN=64 BnnDataflow=1" (default: none)
+set synth_params [env_or SYNTH_PARAMS ""]
 
 # IHP SG13G2 standard cells, typical corner (1.20 V, 25 C)
 set lib "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib"
@@ -34,8 +36,9 @@ if {![file exists $lib]} {
 # IHP SRAM macros (README, section Memories):
 #   RM_IHPSG13_1P_1024x64_c2_bm_bist  1024 x 64 bit, main SRAMs (sram/sram_behavioral_ihp.sv)
 #   RM_IHPSG13_2P_64x32_c2            64 x 32 bit, two ports, DMA FIFOs (sram/dma_fifo_mem_ihp.sv)
+#   RM_IHPSG13_1P_256x64_c2_bm_bist   256 x 64 bit, BNN operand buffers (sram/bnn_buf_mem_ihp.sv)
 set sram_libs {}
-foreach m {RM_IHPSG13_1P_1024x64_c2_bm_bist RM_IHPSG13_2P_64x32_c2} {
+foreach m {RM_IHPSG13_1P_1024x64_c2_bm_bist RM_IHPSG13_2P_64x32_c2 RM_IHPSG13_1P_256x64_c2_bm_bist} {
    set f "$pdk_root/IHP-Open-PDK/ihp-sg13g2/libs.ref/sg13g2_sram/lib/${m}_typ_1p20V_25C.lib"
    if {![file exists $f]} {
       error "Liberty file not found: $f (run scripts/install_ihp_pdk.sh or set PDK_ROOT)"
@@ -85,7 +88,10 @@ puts "========================================================"
 
 yosys read_liberty -lib $lib
 foreach f $sram_libs { yosys read_liberty -lib $f }
-yosys read_slang -F $filelist -D SYNTHESIS --top $top
+set param_opts ""
+foreach p $synth_params { append param_opts " -G $p" }
+if {$param_opts ne ""} { puts "Top-level parameters:$param_opts" }
+yosys read_slang -F $filelist -D SYNTHESIS --top $top {*}$param_opts
 yosys hierarchy -check -top $top
 
 yosys tee -o "$report_dir/01_read_stat.rpt" stat

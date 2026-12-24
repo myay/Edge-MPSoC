@@ -27,3 +27,7 @@ build/
 work/
 *.build/
 *.work/
+
+# Simulation output
+obj_dir*/
+regress_out/

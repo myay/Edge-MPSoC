@@ -36,6 +36,7 @@ set cdl_files [list \
    "$libs_ref/sg13g2_stdcell/cdl/sg13g2_stdcell.cdl" \
    "$libs_ref/sg13g2_sram/cdl/RM_IHPSG13_1P_1024x64_c2_bm_bist.cdl" \
    "$libs_ref/sg13g2_sram/cdl/RM_IHPSG13_2P_64x32_c2.cdl" \
+   "$libs_ref/sg13g2_sram/cdl/RM_IHPSG13_1P_256x64_c2_bm_bist.cdl" \
 ]
 if {$pads} {
    lappend cdl_files "$libs_ref/sg13g2_io/cdl/sg13g2_io.cdl"

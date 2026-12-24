@@ -34,7 +34,7 @@ class axi_monitor extends uvm_monitor;
 
 	 // ---> INSPECT RAW BFM OUTPUT <---
 	 `uvm_info("MON_DEBUG", $sformatf("\n >RAW BFM Transfer -> cmd_int: %0d | Addr: 0x%08h | Data: 0x%016h", 
-					  trans_cmd, trans_addr, trans_data), UVM_LOW)
+					  trans_cmd, trans_addr, trans_data), UVM_HIGH)
 
          // Create a new transaction object
          trans = axi_transaction::type_id::create("trans");

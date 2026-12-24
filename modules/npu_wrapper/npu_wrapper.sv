@@ -10,7 +10,18 @@
 //   - Handles backpressure correctly
 //   - AXIS always ready
 //   - Zero-poisoning resolved via structural packing block
-//   - Data path: RDMA -> NPU stub (+1 on each 32-bit word) -> WDMA -> memory
+//   - Data path: RDMA -> NPU core -> WDMA -> memory
+//     NpuCore = "BNN":  bnn_core (modules/bnn_core), parameters Bnn*
+//     NpuCore = "STUB": placeholder, +1 on each 32-bit word
+//   - BnnSplit = 1: a second read DMA with its own AXI master port (mst2_*)
+//     reads the inputs of a BNN job (from their own SRAM); the first read DMA
+//     reads thresholds and weights; the write DMA stays on the first port.
+//     BnnSplit = 0: mst2_* unused (tied to 0).
+//   - BnnXbuf = 1 (WS): input buffer in the BNN core (inputs read once per job)
+//   - BnnWpre = 1 (WS, BnnSplit): weight prefetch in the BNN core
+//   - BnnWbuf = 1 (OS): weight buffer in the BNN core (M lanes, weights read once per job)
+//   - Debug prints (simulation): only with DEBUG_PRINT defined
+//     (run_soc_tb.sh 'debug'); the error monitor runs whenever SYNTHESIS is not set
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -20,6 +31,18 @@ import npu_wrapper_regs_pkg::*;
 
 module npu_wrapper #(
                      parameter int unsigned NumMasters = 1,
+                     parameter string       NpuCore     = "BNN",  // "BNN" or "STUB"
+                     parameter int unsigned BnnM        = 8,      // computing units
+                     parameter int unsigned BnnN        = 64,     // XNOR gates per unit
+                     parameter int unsigned BnnDataflow = 0,      // 0 OS, 1 WS
+                     parameter int unsigned BnnR        = 64,     // WS accumulators per unit
+                     parameter int unsigned BnnPcPipe   = 2,      // popcount pipeline
+                     parameter bit          BnnSplit    = 0,      // second read DMA + port for the inputs
+                     parameter bit          BnnXbuf     = 0,      // WS: input buffer in the core
+                     parameter int unsigned BnnXbDepth  = 256,    // input buffer depth (chunks)
+                     parameter bit          BnnWpre     = 0,      // WS + split: weight prefetch
+                     parameter bit          BnnWbuf     = 0,      // OS: weight buffer in the core
+                     parameter int unsigned BnnWbDepth  = 256,    // weight buffer depth (rows)
                      parameter		    type axi_cfg_req_t = logic,
                      parameter		    type axi_cfg_resp_t = logic,
                      parameter		    type axi_data_req_t = logic,
@@ -40,7 +63,11 @@ module npu_wrapper #(
                         // =========================================================================
 
                         output	    axi_data_req_t mst_req_o,
-                        input	    axi_data_resp_t mst_resp_i
+                        input	    axi_data_resp_t mst_resp_i,
+
+                        // second data master (BnnSplit = 1): read DMA of the inputs
+                        output	    axi_data_req_t mst2_req_o,
+                        input	    axi_data_resp_t mst2_resp_i
                         );
 
    // =========================================================================
@@ -48,40 +75,41 @@ module npu_wrapper #(
    // =========================================================================
 
    npu_wrapper_regs_pkg::npu_wrapper_regs__out_t regs_hwif_out;
+   npu_wrapper_regs_pkg::npu_wrapper_regs__in_t  regs_hwif_in;
 
    // =========================================================================
    // AXI-LITE WIRES
    // =========================================================================
 
-   logic        s_axil_awready;
-   logic	s_axil_wready;
-   logic	s_axil_bvalid;
-   logic [1:0]	s_axil_bresp;
-   logic	s_axil_arready;
-   logic	s_axil_rvalid;
-   logic [31:0]	s_axil_rdata;
-   logic [1:0]	s_axil_rresp;
+   logic			    s_axil_awready;
+   logic			    s_axil_wready;
+   logic			    s_axil_bvalid;
+   logic [1:0]			    s_axil_bresp;
+   logic			    s_axil_arready;
+   logic			    s_axil_rvalid;
+   logic [31:0]			    s_axil_rdata;
+   logic [1:0]			    s_axil_rresp;
 
-   logic	s_axil_awvalid;
-   logic [31:0]	s_axil_awaddr;
-   logic [2:0]	s_axil_awprot;
-   logic	s_axil_wvalid;
-   logic [31:0]	s_axil_wdata;
-   logic [3:0]	s_axil_wstrb;
-   logic	s_axil_bready;
-   logic	s_axil_arvalid;
-   logic [31:0]	s_axil_araddr;
-   logic [2:0]	s_axil_arprot;
-   logic	s_axil_rready;
+   logic			    s_axil_awvalid;
+   logic [31:0]			    s_axil_awaddr;
+   logic [2:0]			    s_axil_awprot;
+   logic			    s_axil_wvalid;
+   logic [31:0]			    s_axil_wdata;
+   logic [3:0]			    s_axil_wstrb;
+   logic			    s_axil_bready;
+   logic			    s_axil_arvalid;
+   logic [31:0]			    s_axil_araddr;
+   logic [2:0]			    s_axil_arprot;
+   logic			    s_axil_rready;
 
    // =========================================================================
    // RDMA CONTROL
    // =========================================================================
 
-   logic [31:0]	rdma_addr;
-   logic [19:0]	rdma_len;
+   logic [31:0]			    rdma_addr;
+   logic [19:0]			    rdma_len;
 
-   logic	rdma_valid;
+   logic			    rdma_valid;
 
    assign rdma_addr =
                      regs_hwif_out.REG_RDMA_ADDR.value.value;
@@ -96,11 +124,27 @@ module npu_wrapper #(
    // DMA DESCRIPTOR SKID BUFFER
    // =========================================================================
 
-   logic [31:0]	desc_addr_q;
-   logic [19:0]	desc_len_q;
+   logic [31:0]			    desc_addr_q;
+   logic [19:0]			    desc_len_q;
 
    logic	desc_valid_q;
    logic	rdma_desc_ready;
+   logic	cpu_desc_ready;
+
+   // Read-DMA descriptor: from the CPU registers or from the BNN descriptor
+   // generator (a BNN layer job); the generator has priority
+   logic [31:0]	gen_desc_addr;
+   logic [19:0]	gen_desc_len;
+   logic	gen_desc_valid;
+   logic	gen_busy;
+   logic [31:0]	rd_desc_addr;
+   logic [19:0]	rd_desc_len;
+   logic	rd_desc_valid;
+
+   assign rd_desc_valid  = gen_desc_valid || desc_valid_q;
+   assign rd_desc_addr   = gen_desc_valid ? gen_desc_addr : desc_addr_q;
+   assign rd_desc_len    = gen_desc_valid ? gen_desc_len  : desc_len_q;
+   assign cpu_desc_ready = rdma_desc_ready && !gen_desc_valid;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -118,7 +162,7 @@ module npu_wrapper #(
             desc_addr_q  <= rdma_addr;
             desc_len_q   <= rdma_len;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] RDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      rdma_addr,
@@ -126,11 +170,11 @@ module npu_wrapper #(
 `endif
          end
 
-         if (desc_valid_q && rdma_desc_ready) begin
+         if (desc_valid_q && cpu_desc_ready) begin
 
             desc_valid_q <= 1'b0;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] DMA DESC ACCEPTED",
                      $time);
 `endif
@@ -184,7 +228,7 @@ module npu_wrapper #(
             wdesc_addr_q  <= wdma_addr;
             wdesc_len_q   <= wdma_len;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] WDMA DESC QUEUED addr=%h len=%0d",
                      $time,
                      wdma_addr,
@@ -196,7 +240,7 @@ module npu_wrapper #(
 
             wdesc_valid_q <= 1'b0;
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
             $display("[%0t] WDMA DESC ACCEPTED",
                      $time);
 `endif
@@ -228,9 +272,8 @@ module npu_wrapper #(
    logic [3:0]	debug_wdma_status_error;
 
    // =========================================================================
-   // NPU STUB (placeholder for the real NPU core)
-   //   RDMA stream in -> add 1 to each 32-bit word -> stream out to WDMA.
-   //   Valid/ready/keep/last pass straight through.
+   // NPU CORE
+   //   RDMA stream in -> core -> stream out to WDMA
    // =========================================================================
 
    logic [63:0]	npu_out_data;
@@ -239,12 +282,134 @@ module npu_wrapper #(
    logic [7:0]	npu_out_keep;
    logic	npu_out_last;
 
-   assign npu_out_data   = { npu_core_data[63:32] + 32'd1,
-                             npu_core_data[31:0]  + 32'd1 };
-   assign npu_out_valid  = npu_core_valid;
-   assign npu_out_keep   = npu_core_keep;
-   assign npu_out_last   = npu_core_last_raw;
-   assign npu_core_ready = npu_out_ready;
+   logic        bnn_busy;
+   logic        bnn_done;
+   logic [15:0] bnn_jobs_q;
+
+   // second input stream (BnnSplit): read DMA 2 -> core
+   logic [63:0] x_core_data;
+   logic        x_core_valid, x_core_ready;
+   logic [31:0] genx_desc_addr;
+   logic [19:0] genx_desc_len;
+   logic        genx_desc_valid, genx_desc_ready, genx_busy;
+
+   if (NpuCore == "BNN") begin : g_bnn
+      // BNN layer accelerator; layer size from the BNN registers
+      bnn_core #(
+                 .M        ( BnnM        ),
+                 .N        ( BnnN        ),
+                 .DATAFLOW ( BnnDataflow ),
+                 .R        ( BnnR        ),
+                 .PC_PIPE  ( BnnPcPipe   ),
+                 .SPLIT    ( BnnSplit    ),
+                 .XBUF     ( BnnXbuf     ),
+                 .XB_DEPTH ( BnnXbDepth  ),
+                 .WPRE     ( BnnWpre     ),
+                 .WBUF     ( BnnWbuf     ),
+                 .WB_DEPTH ( BnnWbDepth  )
+                 ) i_bnn_core (
+                               .clk_i        ( clk_i  ),
+                               .rst_ni       ( rst_ni ),
+                               .cfg_chunks_i ( regs_hwif_out.REG_BNN_CHUNKS.value.value ),
+                               .cfg_groups_i ( regs_hwif_out.REG_BNN_GROUPS.value.value ),
+                               .cfg_cols_i   ( regs_hwif_out.REG_BNN_COLS.value.value   ),
+                               .s_data_i     ( npu_core_data  ),
+                               .s_valid_i    ( npu_core_valid ),
+                               .s_ready_o    ( npu_core_ready ),
+                               .sx_data_i    ( x_core_data    ),
+                               .sx_valid_i   ( x_core_valid   ),
+                               .sx_ready_o   ( x_core_ready   ),
+                               .m_data_o     ( npu_out_data   ),
+                               .m_valid_o    ( npu_out_valid  ),
+                               .m_ready_i    ( npu_out_ready  ),
+                               .m_last_o     ( npu_out_last   ),
+                               .busy_o       ( bnn_busy       ),
+                               .done_o       ( bnn_done       )
+                               );
+      assign npu_out_keep = 8'hFF;
+
+      // read-DMA descriptors of a layer job (data stored once, read per dataflow)
+      // BnnSplit: this one for the weights, a second one for the inputs
+      bnn_desc_gen #(
+                     .M        ( BnnM        ),
+                     .N        ( BnnN        ),
+                     .DATAFLOW ( BnnDataflow ),
+                     .STREAM   ( BnnSplit ? 1 : 0 ),
+                     .XBUF     ( BnnXbuf     ),
+                     .WBUF     ( BnnWbuf     )
+                     ) i_bnn_desc_gen (
+                                       .clk_i        ( clk_i  ),
+                                       .rst_ni       ( rst_ni ),
+                                       .start_i      ( regs_hwif_out.REG_BNN_CTRL.start.value  ),
+                                       .cfg_chunks_i ( regs_hwif_out.REG_BNN_CHUNKS.value.value ),
+                                       .cfg_groups_i ( regs_hwif_out.REG_BNN_GROUPS.value.value ),
+                                       .cfg_cols_i   ( regs_hwif_out.REG_BNN_COLS.value.value   ),
+                                       .w_addr_i     ( regs_hwif_out.REG_BNN_WADDR.value.value  ),
+                                       .x_addr_i     ( regs_hwif_out.REG_BNN_XADDR.value.value  ),
+                                       .desc_addr_o  ( gen_desc_addr  ),
+                                       .desc_len_o   ( gen_desc_len   ),
+                                       .desc_valid_o ( gen_desc_valid ),
+                                       .desc_ready_i ( rdma_desc_ready ),
+                                       .busy_o       ( gen_busy       )
+                                       );
+      if (BnnSplit) begin : g_genx
+         bnn_desc_gen #(
+                        .M        ( BnnM        ),
+                        .N        ( BnnN        ),
+                        .DATAFLOW ( BnnDataflow ),
+                        .STREAM   ( 2           ),
+                        .XBUF     ( BnnXbuf     ),
+                        .WBUF     ( BnnWbuf     )
+                        ) i_bnn_desc_gen_x (
+                                            .clk_i        ( clk_i  ),
+                                            .rst_ni       ( rst_ni ),
+                                            .start_i      ( regs_hwif_out.REG_BNN_CTRL.start.value  ),
+                                            .cfg_chunks_i ( regs_hwif_out.REG_BNN_CHUNKS.value.value ),
+                                            .cfg_groups_i ( regs_hwif_out.REG_BNN_GROUPS.value.value ),
+                                            .cfg_cols_i   ( regs_hwif_out.REG_BNN_COLS.value.value   ),
+                                            .w_addr_i     ( regs_hwif_out.REG_BNN_WADDR.value.value  ),
+                                            .x_addr_i     ( regs_hwif_out.REG_BNN_XADDR.value.value  ),
+                                            .desc_addr_o  ( genx_desc_addr  ),
+                                            .desc_len_o   ( genx_desc_len   ),
+                                            .desc_valid_o ( genx_desc_valid ),
+                                            .desc_ready_i ( genx_desc_ready ),
+                                            .busy_o       ( genx_busy       )
+                                            );
+      end else begin : g_nogenx
+         assign genx_desc_addr  = '0;
+         assign genx_desc_len   = '0;
+         assign genx_desc_valid = 1'b0;
+         assign genx_busy       = 1'b0;
+      end
+   end else begin : g_stub
+      // placeholder: +1 on each 32-bit word, valid/ready/keep/last pass through
+      assign npu_out_data   = { npu_core_data[63:32] + 32'd1,
+                                npu_core_data[31:0]  + 32'd1 };
+      assign npu_out_valid  = npu_core_valid;
+      assign npu_out_keep   = npu_core_keep;
+      assign npu_out_last   = npu_core_last_raw;
+      assign npu_core_ready = npu_out_ready;
+      assign bnn_busy       = 1'b0;
+      assign bnn_done       = 1'b0;
+      assign gen_desc_addr  = '0;
+      assign gen_desc_len   = '0;
+      assign gen_desc_valid = 1'b0;
+      assign gen_busy       = 1'b0;
+      assign genx_desc_addr  = '0;
+      assign genx_desc_len   = '0;
+      assign genx_desc_valid = 1'b0;
+      assign genx_busy       = 1'b0;
+      assign x_core_ready    = 1'b0;
+   end
+
+   // job counter and status for software (REG_BNN_STATUS)
+   always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni)       bnn_jobs_q <= '0;
+      else if (bnn_done) bnn_jobs_q <= bnn_jobs_q + 1'b1;
+   end
+
+   assign regs_hwif_in.REG_BNN_STATUS.busy.next = bnn_busy || gen_busy || genx_busy;
+   assign regs_hwif_in.REG_BNN_STATUS.jobs.next = bnn_jobs_q;
 
    // =========================================================================
    // INTERMEDIATE DMA ROUTING WIRES
@@ -279,13 +444,13 @@ module npu_wrapper #(
                                 .clk                           ( clk_i   ),
                                 .rst                           ( !rst_ni ),
 
-                                .s_axis_read_desc_addr         ( desc_addr_q     ),
-                                .s_axis_read_desc_len          ( desc_len_q      ),
+                                .s_axis_read_desc_addr         ( rd_desc_addr    ),
+                                .s_axis_read_desc_len          ( rd_desc_len     ),
                                 .s_axis_read_desc_tag          ( 8'h02           ),
                                 .s_axis_read_desc_id           ( 8'h02           ),
                                 .s_axis_read_desc_dest         ( 8'h00           ),
                                 .s_axis_read_desc_user         ( 1'b0            ),
-                                .s_axis_read_desc_valid        ( desc_valid_q    ),
+                                .s_axis_read_desc_valid        ( rd_desc_valid   ),
                                 .s_axis_read_desc_ready        ( rdma_desc_ready ),
 
                                 .m_axis_read_desc_status_tag   ( debug_rdma_status_tag   ),
@@ -321,6 +486,95 @@ module npu_wrapper #(
 
                                 .enable                        ( 1'b1 )
                                 );
+
+   // =========================================================================
+   // SECOND AXI DMA READER (BnnSplit): inputs, own master port mst2
+   // =========================================================================
+
+   if (BnnSplit) begin : g_rdma_x
+      logic [7:0] x_status_tag;
+      logic [3:0] x_status_error;
+      logic       x_status_valid;
+      logic [3:0] x_arid;  logic [31:0] x_araddr;  logic [7:0] x_arlen;
+      logic [2:0] x_arsize;  logic [1:0] x_arburst;  logic x_arlock;
+      logic [3:0] x_arcache;  logic [2:0] x_arprot;  logic x_arvalid, x_rready;
+
+      axi_dma_rd #(
+                   .AXI_DATA_WIDTH    ( 64 ),
+                   .AXI_ADDR_WIDTH    ( 32 ),
+                   .AXI_ID_WIDTH      ( 4  ),
+                   .AXIS_DATA_WIDTH   ( 64 ),
+                   .LEN_WIDTH         ( 20 ),
+                   .TAG_WIDTH         ( 8  ),
+                   .ENABLE_SG         ( 0  ),
+                   .ENABLE_UNALIGNED  ( 0  )
+                   ) i_axi_dma_rd_x (
+                                     .clk                           ( clk_i   ),
+                                     .rst                           ( !rst_ni ),
+                                     .s_axis_read_desc_addr         ( genx_desc_addr  ),
+                                     .s_axis_read_desc_len          ( genx_desc_len   ),
+                                     .s_axis_read_desc_tag          ( 8'h04           ),
+                                     .s_axis_read_desc_id           ( 8'h04           ),
+                                     .s_axis_read_desc_dest         ( 8'h00           ),
+                                     .s_axis_read_desc_user         ( 1'b0            ),
+                                     .s_axis_read_desc_valid        ( genx_desc_valid ),
+                                     .s_axis_read_desc_ready        ( genx_desc_ready ),
+                                     .m_axis_read_desc_status_tag   ( x_status_tag    ),
+                                     .m_axis_read_desc_status_error ( x_status_error  ),
+                                     .m_axis_read_desc_status_valid ( x_status_valid  ),
+                                     .m_axis_read_data_tdata        ( x_core_data     ),
+                                     .m_axis_read_data_tvalid       ( x_core_valid    ),
+                                     .m_axis_read_data_tready       ( x_core_ready    ),
+                                     .m_axis_read_data_tkeep        ( ),
+                                     .m_axis_read_data_tlast        ( ),
+                                     .m_axis_read_data_tid          ( ),
+                                     .m_axis_read_data_tdest        ( ),
+                                     .m_axis_read_data_tuser        ( ),
+                                     .m_axi_arid                    ( x_arid    ),
+                                     .m_axi_araddr                  ( x_araddr  ),
+                                     .m_axi_arlen                   ( x_arlen   ),
+                                     .m_axi_arsize                  ( x_arsize  ),
+                                     .m_axi_arburst                 ( x_arburst ),
+                                     .m_axi_arlock                  ( x_arlock  ),
+                                     .m_axi_arcache                 ( x_arcache ),
+                                     .m_axi_arprot                  ( x_arprot  ),
+                                     .m_axi_arvalid                 ( x_arvalid ),
+                                     .m_axi_arready                 ( mst2_resp_i.ar_ready ),
+                                     .m_axi_rid                     ( mst2_resp_i.r.id     ),
+                                     .m_axi_rdata                   ( mst2_resp_i.r.data   ),
+                                     .m_axi_rresp                   ( mst2_resp_i.r.resp   ),
+                                     .m_axi_rlast                   ( mst2_resp_i.r.last   ),
+                                     .m_axi_rvalid                  ( mst2_resp_i.r_valid  ),
+                                     .m_axi_rready                  ( x_rready  ),
+                                     .enable                        ( 1'b1 )
+                                     );
+
+      // read-only master: write channels idle
+      always_comb begin
+         mst2_req_o          = '0;
+         mst2_req_o.ar.id    = x_arid;
+         mst2_req_o.ar.addr  = x_araddr;
+         mst2_req_o.ar.len   = x_arlen;
+         mst2_req_o.ar.size  = x_arsize;
+         mst2_req_o.ar.burst = x_arburst;
+         mst2_req_o.ar.lock  = x_arlock;
+         mst2_req_o.ar.cache = x_arcache;
+         mst2_req_o.ar.prot  = x_arprot;
+         mst2_req_o.ar_valid = x_arvalid;
+         mst2_req_o.r_ready  = x_rready;
+      end
+
+`ifndef SYNTHESIS
+      always @(posedge clk_i)
+        if (x_status_valid && x_status_error != 4'h0)
+          $display("[%0t] [RDMA_X_ERROR] err=%0h", $time, x_status_error);
+`endif
+   end else begin : g_nordma_x
+      assign mst2_req_o      = '0;
+      assign genx_desc_ready = 1'b0;
+      assign x_core_data     = '0;
+      assign x_core_valid    = 1'b0;
+   end
 
    // =========================================================================
    // AXI DMA WRITER
@@ -484,7 +738,7 @@ module npu_wrapper #(
 
    assign s_axil_awvalid     = axil_req.aw_valid;
    assign axil_resp.aw_ready = s_axil_awready;
-   assign s_axil_awaddr      = {27'h0, axil_req.aw.addr[4:0]};
+   assign s_axil_awaddr      = {26'h0, axil_req.aw.addr[5:0]};
    assign s_axil_awprot      = axil_req.aw.prot;
 
    assign s_axil_wvalid      = axil_req.w_valid;
@@ -498,7 +752,7 @@ module npu_wrapper #(
 
    assign s_axil_arvalid     = axil_req.ar_valid;
    assign axil_resp.ar_ready = s_axil_arready;
-   assign s_axil_araddr      = {27'h0, axil_req.ar.addr[4:0]};
+   assign s_axil_araddr      = {26'h0, axil_req.ar.addr[5:0]};
    assign s_axil_arprot      = axil_req.ar.prot;
 
    assign axil_resp.r_valid  = s_axil_rvalid;
@@ -518,7 +772,7 @@ module npu_wrapper #(
 
                                         .s_axil_awready  ( s_axil_awready ),
                                         .s_axil_awvalid  ( s_axil_awvalid ),
-                                        .s_axil_awaddr   ( s_axil_awaddr  ),
+                                        .s_axil_awaddr   ( s_axil_awaddr[5:0] ),
                                         .s_axil_awprot   ( s_axil_awprot  ),
 
                                         .s_axil_wready   ( s_axil_wready  ),
@@ -532,7 +786,7 @@ module npu_wrapper #(
 
                                         .s_axil_arready  ( s_axil_arready ),
                                         .s_axil_arvalid  ( s_axil_arvalid ),
-                                        .s_axil_araddr   ( s_axil_araddr  ),
+                                        .s_axil_araddr   ( s_axil_araddr[5:0] ),
                                         .s_axil_arprot   ( s_axil_arprot  ),
 
                                         .s_axil_rready   ( s_axil_rready  ),
@@ -540,10 +794,11 @@ module npu_wrapper #(
                                         .s_axil_rdata    ( s_axil_rdata   ),
                                         .s_axil_rresp    ( s_axil_rresp   ),
 
+                                        .hwif_in         ( regs_hwif_in   ),
                                         .hwif_out        ( regs_hwif_out  )
                                         );
 
-`ifndef SYNTHESIS
+`ifdef DEBUG_PRINT
    // =========================================================================
    // DEBUG PRINTS
    // =========================================================================
@@ -594,6 +849,16 @@ module npu_wrapper #(
         r_count <= r_count + 1;
    end
 
+   // 2. Add this block to monitor SUCCESS (Data Plane)
+   always @(posedge clk_i) begin
+      // We look for valid data, ready from downstream, and the TLAST pulse
+      if (npu_core_valid && npu_core_ready && npu_core_last_raw) begin
+         $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
+      end
+   end
+`endif //  DEBUG_PRINT
+
+`ifndef SYNTHESIS
    // =========================================================================
    // DEBUG STATUS MONITOR (simulation only)
    // =========================================================================
@@ -606,14 +871,6 @@ module npu_wrapper #(
                $display("[%0t] [RDMA_ERROR] err=%0h", $time, debug_rdma_status_error);
             end
          end
-      end
-   end
-
-   // 2. Add this block to monitor SUCCESS (Data Plane)
-   always @(posedge clk_i) begin
-      // We look for valid data, ready from downstream, and the TLAST pulse
-      if (npu_core_valid && npu_core_ready && npu_core_last_raw) begin
-         $display("[%0t] [RDMA_OK] Transfer complete (Data received)", $time);
       end
    end
 `endif

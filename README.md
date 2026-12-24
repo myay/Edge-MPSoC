@@ -104,15 +104,30 @@ riscv64-unknown-elf-objdump -d firmware.elf
 
 ## Running Simulation
 
-Execute the SoC testbench runner script:
+The runner script builds and runs the SoC testbench with Verilator. The
+first argument selects the testbench (default: `tb`):
+
+| Mode  | Top module   | File lists                           |
+| ----- | ------------ | ------------------------------------ |
+| `tb`  | `soc_tb`     | `sources.f`                          |
+| `uvm` | `soc_uvm_tb` | `sources.f`, `verification/uvm/uvm.f` |
 
 ```bash
-# Run simulation (without waveform output)
+# Normal testbench (without waveform output)
 ./run_soc_tb.sh
 
-# Run simulation with waveforms (launches Surfer viewer)
+# Normal testbench with waveforms (launches Surfer viewer)
 ./run_soc_tb.sh wf
+
+# UVM testbench (needs UVM_HOME, see the UVM README)
+./run_soc_tb.sh uvm
+
+# UVM testbench, select a test, with waveforms
+./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
 ```
+
+Each mode builds into its own folder (`obj_dir_tb/`, `obj_dir_uvm/`); the
+waveform is written to `dump.fst` in that folder.
 
 ---
 

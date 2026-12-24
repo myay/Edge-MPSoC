@@ -1,7 +1,16 @@
 `timescale 1ns/1ps // unit of time for delay / time precision (resolution of the smallest step the sim takes)
 //`include "../include/axi/typedef.svh"
 
-module soc_tb;
+module soc_tb #(
+   // BNN configuration of the SoC (Verilator: -GBnnM=4 ...)
+   parameter int unsigned BnnM        = 8,
+   parameter int unsigned BnnN        = 64,
+   parameter int unsigned BnnDataflow = 0,
+   parameter bit          BnnSplit    = 0,
+   parameter bit          BnnXbuf     = 0,
+   parameter bit          BnnWpre     = 0,
+   parameter bit          BnnWbuf     = 0
+);
 
    // ---------------------------
    // Clock / Reset
@@ -85,94 +94,127 @@ module soc_tb;
        }
        -----/\----- EXCLUDED -----/\----- */
       
-      # 1000;
-      $display(">>>[TB] Starting NPU rdma via AXI Bus...");
-
-      // 1. Write the Source SRAM Base Address to REG_RDMA_ADDR (Offset 0x0)
-      // Base (32'h0001_0000) + 0x0 = 32'h0001_0000 | Data = 32'h0000_0010
-      i_soc.i_cpu_bfm.axi_write(32'h4000_0000, 64'h0000_0000_1000_00B8);
-
-      // 2. Write the transfer length (63 bytes) to REG_RDMA_LEN (Offset 0x4)
-      // Base (32'h0001_0000) + 0x4 = 32'h0001_0004 | Data = 20'd63 (32'h0000_003F)
-      i_soc.i_cpu_bfm.axi_write(32'h4000_0004, 64'h0000_0000_0000_003F);
-
-      // 3. Kick off the DMA by writing 1 to the valid field in REG_RDMA_CTRL (Offset 0x8)
-      // Base (32'h0001_0000) + 0x8 = 32'h0001_0008 | Data = Bit [0] = 1'b1
-      //
-      // NOTE: Because this field is defined as 'singlepulse' in your RDL, the 
-      // hardware internal register logic handles the 1-cycle handshake automatically.
-      // It pulses high for exactly 1 cycle when the AXI write transaction completes, 
-      // satisfying the Forencich DMA engine command ingestion perfectly.
-      i_soc.i_cpu_bfm.axi_write(32'h4000_0008, 64'h0000_0000_0000_0001);
-      //i_soc.i_cpu_bfm.axi_write(32'h0001_0008, 64'h0000_0000_0000_0000);
-      /// ***temporary
-      // $display("[TB] Bypassing AXI to manually force NPU registers...");
-
-      // // Manually force the internal register logic inside the wrapper
-      // i_soc.i_npu_top.rdma_addr = 32'h0000_0010;
-      // i_soc.i_npu_top.rdma_len  = 20'd63;
-      // $display("[TB] Forcing valid 1 (TODO reg needs fix)...");
-      // i_soc.i_npu_top.rdma_valid = 1'b1; 
-      //  do begin
-      //     @(posedge clk);
-      //  end while (!i_soc.i_npu_top.i_axi_dma_rd.s_axis_read_desc_ready);
-
-      // $display("[TB] Force complete. Checking for DMA startup...");
-      // /// *** temporary
-      $display(">>>[TB] End NPU rdma configuration.");
-      
-      # 1000;
-      
-      $display(">>>[TB] Starting NPU wdma via AXI Bus...");
-      // WDMA first (destination), then RDMA (source)
-      i_soc.i_cpu_bfm.axi_write(32'h4000_000C, 64'h0000_0000_1000_0200); // WDMA_ADDR
-      i_soc.i_cpu_bfm.axi_write(32'h4000_0010, 64'h0000_0000_0000_003F); // WDMA_LEN = 32 B
-      i_soc.i_cpu_bfm.axi_write(32'h4000_0014, 64'h0000_0000_0000_0001); // WDMA_CTRL start
-      $display(">>>[TB] End NPU wdma configuration.");
-
       // =====================================================================
-      // CHECK NPU WDMA RESULT: dst[i] == src[i] + 1 (per 32-bit half)
+      // BNN LAYER TEST (NPU core = bnn_core, see modules/bnn_core)
+      //   1. random layer (C chunks per neuron, G groups, D columns) and the
+      //      golden result: out[a][d] = popcount(XNOR(W[a], X[d])) > T[a]
+      //   2. the BFM writes the weight block (thresholds + weights) and the
+      //      inputs into the data SRAM, each stored once, in the layout of
+      //      bnn_desc_gen (inputs: OS column by column, WS chunk-major)
+      //   3. layer size and addresses into the BNN registers, WDMA (result),
+      //      then start: the descriptor generator issues the read transfers
+      //   4. wait until REG_BNN_STATUS.jobs counts up, read and check the result
       // =====================================================================
-      #1000;   // let the WDMA finish (WDMA_DONE came ~140 ns after config)
+      #1000;
+      begin : bnn_layer_test
+         int          M, N, WSf, C, G, D, A, TPC, TC, errors, jobs0, nout;
+         logic [511:0] wts [][];
+         logic [511:0] xs  [][];
+         int           thr [];
+         logic [511:0] wblk [$];      // weight block in chunks
+         logic [511:0] xblk [$];      // inputs in chunks
+         logic [63:0]  wwords [$], xwords [$];
+         bit           exp_bits [$];
+         logic [511:0] mask, ch;
+         logic [63:0]  rd;
+         logic [31:0]  waddr, xaddr, dst;
 
-      begin : check_npu_wdma
-         logic [31:0] src_addr, dst_addr;
-         logic [63:0] src_data, dst_data, exp_data, mask;
-         int          len, nbytes, errors;
+         M   = i_soc.i_npu_top.BnnM;
+         N   = i_soc.i_npu_top.BnnN;
+         WSf = i_soc.i_npu_top.BnnDataflow;
+         C = 3;  G = 2;  D = 3;  A = G * M;
+         TPC = N / 16;  TC = (M + TPC - 1) / TPC;
+         waddr = 32'h1000_0800;  xaddr = 32'h1000_1400;  dst = 32'h1000_1800;
+         if (BnnSplit) begin   // inputs and results in the input SRAM
+            xaddr = 32'h1001_0400;  dst = 32'h1001_1800;
+         end
+         mask = (N == 512) ? '1 : ((512'd1 << N) - 1);
+         errors = 0;
+         $display(">>>[TB] BNN test: M=%0d N=%0d %s split=%0d xbuf=%0d wpre=%0d wbuf=%0d, layer C=%0d G=%0d D=%0d",
+                  M, N, WSf ? "WS" : "OS", BnnSplit, BnnXbuf, BnnWpre, BnnWbuf, C, G, D);
 
-         src_addr = 32'h1000_00B8;   // RDMA_ADDR
-         dst_addr = 32'h1000_0200;   // WDMA_ADDR
-         len      = 63;              // RDMA_LEN / WDMA_LEN
-         errors   = 0;
-
-         $display(">>>[TB] Checking NPU WDMA result...");
-
-         for (int i = 0; i < (len + 7) / 8; i++) begin
-            i_soc.i_cpu_bfm.axi_read(src_addr + 8*i, src_data);
-            i_soc.i_cpu_bfm.axi_read(dst_addr + 8*i, dst_data);
-
-            // NPU stub: +1 on each 32-bit half
-            exp_data = { src_data[63:32] + 32'd1, src_data[31:0] + 32'd1 };
-
-            // last word may be partial (e.g. 63 B -> only 7 bytes written)
-            nbytes = (len - 8*i >= 8) ? 8 : (len - 8*i);
-            mask   = (nbytes == 8) ? '1 : ((64'd1 << (8*nbytes)) - 1);
-
-            if ((dst_data & mask) !== (exp_data & mask)) begin
-               $display(">>>[TB] ERROR: addr=%h got=%h exp=%h (mask=%h)",
-                        dst_addr + 8*i, dst_data, exp_data, mask);
-               errors++;
+         // 1. layer data and golden result
+         wts = new[A];  xs = new[D];  thr = new[A];
+         for (int a = 0; a < A; a++) begin
+            wts[a] = new[C];
+            for (int c = 0; c < C; c++) begin
+               for (int b = 0; b < 512; b += 32) wts[a][c][b +: 32] = $urandom;
+               wts[a][c] &= mask;
             end
-            else begin
-               $display(">>>[TB] OK:    addr=%h data=%h",
-                        dst_addr + 8*i, dst_data);
+            thr[a] = C * N / 2 - 4 + ($urandom % 9);
+         end
+         for (int d = 0; d < D; d++) begin
+            xs[d] = new[C];
+            for (int c = 0; c < C; c++) begin
+               for (int b = 0; b < 512; b += 32) xs[d][c][b +: 32] = $urandom;
+               xs[d][c] &= mask;
             end
          end
+         // expected bits in output order (OS: for d: for g, WS: for g: for d)
+         for (int o = 0; o < (WSf ? G : D); o++)
+           for (int p = 0; p < (WSf ? D : G); p++)
+             for (int i = 0; i < M; i++) begin
+                int cnt, g, d;
+                g = WSf ? o : p;  d = WSf ? p : o;  cnt = 0;
+                for (int c = 0; c < C; c++) cnt += $countones(~(wts[g*M+i][c] ^ xs[d][c]) & mask);
+                exp_bits.push_back(cnt > thr[g*M+i]);
+             end
 
+         // 2. memory images: weight block and inputs, each stored once
+         for (int g = 0; g < G; g++) begin
+            for (int k = 0; k < TC; k++) begin
+               ch = '0;
+               for (int j = 0; j < TPC; j++)
+                 if (k * TPC + j < M) ch[j*16 +: 16] = 16'(thr[g*M + k*TPC + j]);
+               wblk.push_back(ch);
+            end
+            for (int c = 0; c < C; c++)
+              for (int i = 0; i < M; i++) wblk.push_back(wts[g*M+i][c]);
+         end
+         for (int o = 0; o < (WSf ? C : D); o++)
+           for (int p = 0; p < (WSf ? D : C); p++)
+             xblk.push_back(WSf ? xs[p][o] : xs[o][p]);
+         foreach (wblk[k]) for (int j = 0; j < N / 64; j++) wwords.push_back(wblk[k][j*64 +: 64]);
+         foreach (xblk[k]) for (int j = 0; j < N / 64; j++) xwords.push_back(xblk[k][j*64 +: 64]);
+         foreach (wwords[k]) i_soc.i_cpu_bfm.axi_write(waddr + 8*k, wwords[k]);
+         foreach (xwords[k]) i_soc.i_cpu_bfm.axi_write(xaddr + 8*k, xwords[k]);
+         nout = (exp_bits.size() + 63) / 64;
+
+         // 3. layer size, addresses, WDMA, start
+         i_soc.i_cpu_bfm.axi_read(32'h4000_0024, rd);
+         jobs0 = rd[31:16];
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0018, 64'(C));
+         i_soc.i_cpu_bfm.axi_write(32'h4000_001C, 64'(G));
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0020, 64'(D));
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0028, 64'(waddr));     // weight block
+         i_soc.i_cpu_bfm.axi_write(32'h4000_002C, 64'(xaddr));     // inputs
+         i_soc.i_cpu_bfm.axi_write(32'h4000_000C, 64'(dst));       // WDMA_ADDR
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0010, 64'(8 * nout));  // WDMA_LEN (bytes)
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0014, 64'd1);          // WDMA start
+         i_soc.i_cpu_bfm.axi_write(32'h4000_0030, 64'd1);          // BNN start
+
+         // 4. wait for the job, then check the result in memory
+         do begin
+            #200;
+            i_soc.i_cpu_bfm.axi_read(32'h4000_0024, rd);
+         end while (rd[31:16] == 16'(jobs0));
+         #500;   // the write DMA stores the last word
+         for (int k = 0; k < nout; k++) begin
+            i_soc.i_cpu_bfm.axi_read(dst + 8*k, rd);
+            for (int b = 0; b < 64; b++) begin
+               if (64*k + b < exp_bits.size() && rd[b] !== exp_bits[64*k + b]) begin
+                  errors++;
+                  if (errors <= 10)
+                    $display(">>>[TB] ERROR: BNN output bit %0d: got %b, expected %b",
+                             64*k + b, rd[b], exp_bits[64*k + b]);
+               end
+            end
+         end
          if (errors == 0)
-           $display(">>>[TB] SUCCESS: NPU WDMA wrote %0d bytes correctly", len);
+           $display(">>>[TB] SUCCESS: BNN layer, weights %0d + inputs %0d words in memory, %0d output bits correct",
+                    wwords.size(), xwords.size(), exp_bits.size());
          else
-           $display(">>>[TB] FAIL: NPU WDMA %0d word(s) wrong", errors);
+           $display(">>>[TB] FAIL: BNN layer, %0d wrong output bits", errors);
       end
 
             // =====================================================================
@@ -370,7 +412,14 @@ module soc_tb;
    soc #(
 	 .SocAddrWidth ( AXI_ADDR_WIDTH ),
 	 .SocDataWidth ( AXI_DATA_WIDTH ),
-	 .SocIdWidth   ( AXI_ID_WIDTH   ) 
+	 .SocIdWidth   ( AXI_ID_WIDTH   ),
+	 .BnnM         ( BnnM ),
+	 .BnnN         ( BnnN ),
+	 .BnnDataflow  ( BnnDataflow ),
+	 .BnnSplit     ( BnnSplit ),
+	 .BnnXbuf      ( BnnXbuf ),
+	 .BnnWpre      ( BnnWpre ),
+	 .BnnWbuf      ( BnnWbuf )
 	 ) i_soc (
 		  .clk_i       ( clk       ),
 		  .rst_ni      ( rst_n_spi     ),

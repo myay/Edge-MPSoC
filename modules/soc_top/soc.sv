@@ -11,7 +11,25 @@
 module soc #(
 	     parameter int unsigned SocAddrWidth = 32,
 	     parameter int unsigned SocDataWidth = 64,
-	     parameter int unsigned SocIdWidth = 4
+	     parameter int unsigned SocIdWidth = 4,
+	     // BNN core in the NPU wrapper (see modules/bnn_core/README.md)
+	     parameter int unsigned BnnM        = 8,
+	     parameter int unsigned BnnN        = 64,
+	     parameter int unsigned BnnDataflow = 0,     // 0 OS, 1 WS
+	     parameter int unsigned BnnR        = 64,
+	     // Memory system of the BNN (design space exploration):
+	     //   BnnSplit = 1: a third SRAM for the inputs (8 KB at 0x1001_0000) and
+	     //   a second NPU master port with its own read DMA for the inputs; the
+	     //   data SRAM (0x1000_0000) then holds the weights. Crossbar 6 x 5.
+	     //   BnnXbuf = 1 (WS): input buffer in the BNN core.
+	     parameter bit          BnnSplit    = 0,
+	     parameter bit          BnnXbuf     = 0,
+	     parameter int unsigned BnnXbDepth  = 256,
+	     parameter bit          BnnWpre     = 0,     // WS + BnnSplit: weight prefetch
+	     parameter bit          BnnWbuf     = 0,     // OS: weight buffer in the BNN core
+	     parameter int unsigned BnnWbDepth  = 256,
+	     // accelerator in the NPU wrapper: "BNN" (bnn_core) or "STUB" (+1 placeholder)
+	     parameter string       NpuCore     = "BNN"
 	     )(
 	       input logic	  clk_i,
 	       input logic	  rst_ni,
@@ -40,11 +58,17 @@ module soc #(
    // 1. INTERCONNECT STRUCTURE ARRAYS (Expanded to 5 Requesting Masters)
    // =========================================================================
 
-   slv_req_t  [4:0] slv_reqs;
-   slv_resp_t [4:0] slv_resps;
+   // Requesting masters (crossbar slave ports) and targets (master ports):
+   // baseline 5 x 4; BnnSplit adds master 5 (NPU input DMA) and target 4
+   // (input SRAM)
+   localparam int unsigned NSLV = BnnSplit ? 6 : 5;
+   localparam int unsigned NMST = BnnSplit ? 5 : 4;
 
-   mst_req_t  [3:0] mst_reqs;
-   mst_resp_t [3:0] mst_resps;
+   slv_req_t  [NSLV-1:0] slv_reqs;
+   slv_resp_t [NSLV-1:0] slv_resps;
+
+   mst_req_t  [NMST-1:0] mst_reqs;
+   mst_resp_t [NMST-1:0] mst_resps;
 
    // =========================================================================
    // 2. CPU BFM & SPI BRIDGE STRUCT WIRES
@@ -73,43 +97,31 @@ module soc #(
    // =========================================================================
 
    // Crossbar Input Request signals (5 Requesting Master Ports)
-   slv_req_t  [4:0] xbar_slv_reqs_q;
+   slv_req_t  [NSLV-1:0] xbar_slv_reqs_q;
 
-   // Responses from xbar (5 Requesting Master Ports)
-   slv_resp_t [4:0] xbar_slv_resps;
+   // Responses from xbar (requesting master ports)
+   slv_resp_t [NSLV-1:0] xbar_slv_resps;
 
-   // Master side (4 Target Ports)
-   mst_req_t  [3:0] xbar_mst_reqs;
-   mst_resp_t [3:0] xbar_mst_resps;
+   // Master side (target ports)
+   mst_req_t  [NMST-1:0] xbar_mst_reqs;
+   mst_resp_t [NMST-1:0] xbar_mst_resps;
 
    // -------------------------------------------------------------------------
    // DIRECT COMBINATIONAL CONNECTIONS (No registers used)
+   //   slave ports: 0 CPU_L (BFM), 1 NPU, 2 Data Sampler, 3 CPU_S (PicoRV32),
+   //                4 SPI slave bridge, [5 NPU input DMA]
    // -------------------------------------------------------------------------
-   assign xbar_slv_reqs_q[0] = slv_reqs[0];
-   assign xbar_slv_reqs_q[1] = slv_reqs[1];
-   assign xbar_slv_reqs_q[2] = slv_reqs[2];
-   assign xbar_slv_reqs_q[3] = slv_reqs[3]; // CPU_S Port
-   assign xbar_slv_reqs_q[4] = slv_reqs[4]; // SPI Slave Bridge Port
-
-   assign slv_resps[0] = xbar_slv_resps[0];
-   assign slv_resps[1] = xbar_slv_resps[1];
-   assign slv_resps[2] = xbar_slv_resps[2];
-   assign slv_resps[3] = xbar_slv_resps[3]; // CPU_S Port
-   assign slv_resps[4] = xbar_slv_resps[4]; // SPI Slave Bridge Port
+   assign xbar_slv_reqs_q = slv_reqs;
+   assign slv_resps       = xbar_slv_resps;
 
    // =========================================================================
    // 4. MASTER PORT CONNECTIONS
+   //   targets: 0 Exec SRAM, 1 NPU config, 2 Sampler config, 3 Data SRAM,
+   //            [4 Input SRAM]
    // =========================================================================
 
-   assign mst_reqs[0] = xbar_mst_reqs[0];
-   assign mst_reqs[1] = xbar_mst_reqs[1];
-   assign mst_reqs[2] = xbar_mst_reqs[2];
-   assign mst_reqs[3] = xbar_mst_reqs[3];
-
-   assign xbar_mst_resps[0] = mst_resps[0];
-   assign xbar_mst_resps[1] = mst_resps[1];
-   assign xbar_mst_resps[2] = mst_resps[2];
-   assign xbar_mst_resps[3] = mst_resps[3];
+   assign mst_reqs       = xbar_mst_reqs;
+   assign xbar_mst_resps = mst_resps;
 
    // =========================================================================
    // 5. ISOLATED TARGET WIRES
@@ -149,7 +161,7 @@ module soc #(
 
    typedef axi_pkg::xbar_rule_32_t my_xbar_rule_t;
 
-   localparam			 my_xbar_rule_t [3:0] xbar_addr_map = '{
+   localparam			 my_xbar_rule_t [3:0] xbar_addr_map_base = '{
 									'{
 									  idx:        32'd3, // Data/DMA SRAM
 									  start_addr: 32'h10000000,
@@ -171,6 +183,11 @@ module soc #(
 									  end_addr:   32'h0000FFFF // 64KB Exec SRAM
 									  }
 									};
+
+   // BnnSplit: target 4, input SRAM
+   localparam my_xbar_rule_t RuleInputSram = '{idx: 32'd4, start_addr: 32'h10010000, end_addr: 32'h1001FFFF};
+   localparam my_xbar_rule_t [4:0] xbar_addr_map_all = {RuleInputSram, xbar_addr_map_base};
+   localparam my_xbar_rule_t [NMST-1:0] xbar_addr_map = xbar_addr_map_all[NMST-1:0];
 
    // =========================================================================
    // 7. CPU BFM & PICO INSTANTIATION
@@ -213,8 +230,8 @@ module soc #(
    // =========================================================================
 
    localparam			 axi_pkg::xbar_cfg_t XbarCfg = '{
-								 NoSlvPorts:         32'd5, // Expanded to 5 Requesting Master Ports
-								 NoMstPorts:         32'd4, // 4 Target Memory/Peripheral Ports
+								 NoSlvPorts:         NSLV,  // 5 requesting masters (BnnSplit: 6)
+								 NoMstPorts:         NMST,  // 4 targets (BnnSplit: 5)
 								 MaxMstTrans:        32'd8,
 								 MaxSlvTrans:        32'd8,
 								 FallThrough:        1'b0,
@@ -228,7 +245,7 @@ module soc #(
 								 AxiIdUsedSlvPorts:  4,
 								 AxiAddrWidth:       32,    // Matches TB_ADDR_W
 								 AxiDataWidth:       64,    // Matches TB_DATA_W
-								 NoAddrRules:        32'd4,
+								 NoAddrRules:        NMST,
 								 UniqueIds:          1'b0,
 								 PipelineStages:     0
 								 };
@@ -237,13 +254,25 @@ module soc #(
    // The two DMAs only move data to/from the Data RAM, so they are connected to
    // Target 3 only (fewer crossbar paths, smaller area). An access to another
    // target gets a decode error (DECERR) from the crossbar.
-   localparam bit [4:0][3:0]	 XbarConnectivity = '{
-						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM
-						      '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32)
-						      '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
-						      '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
-						      '{1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
+   // BnnSplit (column 4 = input SRAM): the NPU port 1 (weight DMA, write DMA)
+   // and the sampler reach both data SRAMs, the NPU input DMA (port 5) only
+   // the input SRAM. The baseline uses rows 0-4, columns 0-3.
+   localparam bit [5:0][4:0]	 XbarConnectivityAll = '{
+						      '{1'b1, 1'b0, 1'b0, 1'b0, 1'b0}, // Port 5: NPU input DMA: Input RAM only
+						      '{1'b1, 1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM
+						      '{1'b1, 1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32)
+						      '{1'b1, 1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
+						      '{1'b1, 1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
+						      '{1'b1, 1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
 						      };
+
+   function automatic bit [NSLV-1:0][NMST-1:0] xbar_conn();
+      for (int sp = 0; sp < NSLV; sp++)
+        for (int mp = 0; mp < NMST; mp++)
+          xbar_conn[sp][mp] = XbarConnectivityAll[sp][mp];
+   endfunction
+
+   localparam bit [NSLV-1:0][NMST-1:0] XbarConnectivity = xbar_conn();
 
    // =========================================================================
    // 9. AXI XBAR
@@ -304,9 +333,31 @@ module soc #(
 					  .busy_o     ( )
 					  );
 
+   // NPU input DMA (BnnSplit): crossbar slave port 5
+   slv_req_t  npu_x_req;
+   slv_resp_t npu_x_resp;
+
+   if (BnnSplit) begin : g_split_x
+      assign slv_reqs[5] = npu_x_req;
+      assign npu_x_resp  = slv_resps[5];
+   end else begin : g_nosplit_x
+      assign npu_x_resp  = '0;
+   end
+
    // Target 1: NPU Co-processor Configuration Port
    npu_wrapper #(
 		 .NumMasters      ( 1 ),
+		 .NpuCore         ( NpuCore ),
+		 .BnnM            ( BnnM ),
+		 .BnnN            ( BnnN ),
+		 .BnnDataflow     ( BnnDataflow ),
+		 .BnnR            ( BnnR ),
+		 .BnnSplit        ( BnnSplit ),
+		 .BnnXbuf         ( BnnXbuf ),
+		 .BnnXbDepth      ( BnnXbDepth ),
+		 .BnnWpre         ( BnnWpre ),
+		 .BnnWbuf         ( BnnWbuf ),
+		 .BnnWbDepth      ( BnnWbDepth ),
 		 .axi_cfg_req_t   ( mst_req_t ),
 		 .axi_cfg_resp_t  ( mst_resp_t ),
 		 .axi_data_req_t  ( slv_req_t ),
@@ -319,7 +370,10 @@ module soc #(
 			      .slv_resp_o ( npu_config_isolated_resp ),
 
 			      .mst_req_o  ( slv_reqs[1] ),
-			      .mst_resp_i ( slv_resps[1] )
+			      .mst_resp_i ( slv_resps[1] ),
+
+			      .mst2_req_o  ( npu_x_req  ),
+			      .mst2_resp_i ( npu_x_resp )
 			      );
 
    // Target 2: Data Sampler Module Configuration Port
@@ -356,6 +410,25 @@ module soc #(
 					  .axi_resp_o ( ram_data_isolated_resp ),
 					  .busy_o     ( )
 					  );
+
+   // Target 4 (BnnSplit): Input SRAM for the BNN (8 KB, same macro)
+   if (BnnSplit) begin : g_ram_input
+      axi_ram_module #(
+		       .AddrWidth ( SocAddrWidth ),
+		       .DataWidth ( SocDataWidth ),
+		       .IdWidth   ( 8 ),
+		       .MemDepth  ( 1024 ),
+		       .InitFile  ( "" ),
+		       .axi_req_t ( mst_req_t ),
+		       .axi_resp_t( mst_resp_t )
+		       ) i_ram_input_slave_4 (
+					      .clk_i      ( clk_i ),
+					      .rst_ni     ( rst_ni ),
+					      .axi_req_i  ( mst_reqs[4] ),
+					      .axi_resp_o ( mst_resps[4] ),
+					      .busy_o     ( )
+					      );
+   end
 
    // =========================================================================
    // 11. SPI SLAVE TO AXI MASTER BRIDGE INSTANTIATION
@@ -444,10 +517,27 @@ module soc #(
    // SIMULATION-ONLY DEBUG TRACKER & PROTOCOL CHECKER
    // ============================================================================
 `ifdef DEBUG_PRINT // turns tracking on/off
-`ifndef SYNTHESIS
+ `ifndef SYNTHESIS
    
    initial begin
       $display("\n[SOC_Interconnect_Engine] Ordered Tracking & Protocol Compliance Active.");
+   end
+
+   // ----------------------------------------------------------------------------
+   // PREVIOUS-CYCLE COPIES for the protocol checks below. They replace $past():
+   // inside a for loop with a variable index, Verilator returned wrong values
+   // for it (false "AW_ADDR changed payload" errors).
+   // ----------------------------------------------------------------------------
+   slv_req_t  [NSLV-1:0] slv_reqs_past;
+   slv_resp_t [NSLV-1:0] slv_resps_past;
+   mst_req_t  [NMST-1:0] mst_reqs_past;
+   mst_resp_t [NMST-1:0] mst_resps_past;
+
+   always @(posedge clk_i) begin
+      slv_reqs_past  <= xbar_slv_reqs_q;
+      slv_resps_past <= xbar_slv_resps;
+      mst_reqs_past  <= xbar_mst_reqs;
+      mst_resps_past <= xbar_mst_resps;
    end
 
    // ----------------------------------------------------------------------------
@@ -469,31 +559,31 @@ module soc #(
 
       if (rst_ni && $time > 10000) begin
 	 for (int s = 0; s < 5; s++) begin
-	    if ($past(xbar_slv_reqs_q[s].aw_valid) && !$past(xbar_slv_resps[s].aw_ready)) begin
+	    if (slv_reqs_past[s].aw_valid && !slv_resps_past[s].aw_ready) begin
                if (!xbar_slv_reqs_q[s].aw_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AW_VALID dropped before AW_READY handshake!", s);
-               if (xbar_slv_reqs_q[s].aw.addr != $past(xbar_slv_reqs_q[s].aw.addr))
+               if (xbar_slv_reqs_q[s].aw.addr != slv_reqs_past[s].aw.addr)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AW_ADDR changed payload while waiting for AW_READY!", s);
 	    end
-	    if ($past(xbar_slv_reqs_q[s].ar_valid) && !$past(xbar_slv_resps[s].ar_ready)) begin
+	    if (slv_reqs_past[s].ar_valid && !slv_resps_past[s].ar_ready) begin
                if (!xbar_slv_reqs_q[s].ar_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AR_VALID dropped before AR_READY handshake!", s);
-               if (xbar_slv_reqs_q[s].ar.addr != $past(xbar_slv_reqs_q[s].ar.addr))
+               if (xbar_slv_reqs_q[s].ar.addr != slv_reqs_past[s].ar.addr)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: AR_ADDR changed payload while waiting for AR_READY!", s);
 	    end
-	    if ($past(xbar_slv_reqs_q[s].w_valid) && !$past(xbar_slv_resps[s].w_ready)) begin
+	    if (slv_reqs_past[s].w_valid && !slv_resps_past[s].w_ready) begin
                if (!xbar_slv_reqs_q[s].w_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: W_VALID dropped before W_READY handshake!", s);
-               if (xbar_slv_reqs_q[s].w.data != $past(xbar_slv_reqs_q[s].w.data))
+               if (xbar_slv_reqs_q[s].w.data != slv_reqs_past[s].w.data)
 		 $error("[AXI PROTOCOL VIOLATION] Slave Port %0d: W_DATA mutated while waiting for W_READY!", s);
 	    end
 	 end
 
 	 for (int m = 0; m < 4; m++) begin
-	    if ($past(xbar_mst_resps[m].r_valid) && !$past(xbar_mst_reqs[m].r_ready)) begin
+	    if (mst_resps_past[m].r_valid && !mst_reqs_past[m].r_ready) begin
                if (!xbar_mst_resps[m].r_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Master Port %0d: R_VALID dropped before R_READY handshake!", m);
-               if (xbar_mst_resps[m].r.data != $past(xbar_mst_resps[m].r.data))
+               if (xbar_mst_resps[m].r.data != mst_resps_past[m].r.data)
 		 $error("[AXI PROTOCOL VIOLATION] Master Port %0d: R_DATA mutated while waiting for R_READY!", m);
 	    end
 	 end
@@ -643,7 +733,7 @@ module soc #(
    end
    // synopsys translate_on
 
-`endif //  `ifndef SYNTHESIS
+ `endif //  `ifndef SYNTHESIS
 `endif
 
 endmodule

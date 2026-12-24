@@ -82,9 +82,12 @@ if {$pads} {
 #   Macros are placed by hand here: they are few, so a deliberate position is
 #   easy and easy to explain. Both macro types have all signal pins (Metal2)
 #   on their bottom edge; the pins must face standard cells.
-#   - main SRAMs (RM_IHPSG13_1P_1024x64, 784 x 336 um, 2x): at the top edge
-#     of the core, side by side, orientation R0 (pins at the bottom, facing
-#     the core below)
+#   - main SRAMs (RM_IHPSG13_1P_1024x64, 784 x 336 um, 2x, 3x with BnnSplit)
+#     and BNN buffer macros (RM_IHPSG13_1P_256x64, 784 x 119 um): at the top
+#     edge of the core, side by side, orientation R0 (pins at the bottom,
+#     facing the core below). If a macro does not fit into the row any more,
+#     a new row ("shelf") starts below, with a channel for the pins of the
+#     row above. Large macros first.
 #   - DMA FIFO macros (RM_IHPSG13_2P_64x32, 703 x 75 um, 6x = 3 FIFOs with 2
 #     macros each): a band at the bottom of the core, one FIFO per row:
 #
@@ -94,6 +97,9 @@ if {$pads} {
 #        channel     standard cells between row 1 and row 2
 #        row 1  MX   NPU read FIFO, pins on top, facing the channel
 #        core edge
+#
+#     With BnnSplit (second NPU read DMA) there are four rows: rows 3 and 4
+#     form a second pair with a channel (odd rows MX, even rows R0).
 #
 #     MX = mirrored at the x axis (upside down), so the pins are on top.
 #     The two NPU FIFOs share the channel: their DMA logic belongs together
@@ -167,18 +173,40 @@ proc snap {value origin step} {
 set macro_edge 10   ;# distance to the core edge (um)
 set macro_gap  60   ;# horizontal space between the macros, for wires (um)
 
+set shelf_channel 100  ;# um between two shelves: pins of the upper shelf
+
+# Large macros first (by height), then by name
+set main_sorted [lsort -command {apply {{a b} {
+   set blk [ord::get_db_block]
+   set ha [[[$blk findInst $a] getMaster] getHeight]
+   set hb [[[$blk findInst $b] getMaster] getHeight]
+   if {$ha != $hb} { return [expr {$hb - $ha}] }
+   return [string compare $a $b]
+}}} $main_macros]
+
 set x [expr {$core_x + $macro_edge}]   ;# wanted left edge of the first macro
-foreach name $main_macros {
+set shelf_top [expr {$core_top - $macro_edge}]   ;# top of the current shelf
+set shelf_h 0                                     ;# height of the current shelf
+foreach name $main_sorted {
    set inst   [$block findInst $name]
    set master [$inst getMaster]
    # Macro size from its LEF (784.48 x 336.46 um), converted from DBU to um
    set w [expr {[$master getWidth]  / double($dbu)}]
    set h [expr {[$master getHeight] / double($dbu)}]
 
-   # Lower left corner: x as wanted, y so that the top of the macro is
-   # macro_edge below the top of the core; both snapped to the grid
-   set px [snap $x                                   $core_x $site_w]
-   set py [snap [expr {$core_top - $macro_edge - $h}] $core_y $row_h]
+   # Does not fit into this shelf any more: new shelf below
+   if {$x + $w > $core_right - $macro_edge && $shelf_h > 0} {
+      set shelf_top [expr {$shelf_top - $shelf_h - $shelf_channel}]
+      set shelf_h 0
+      set x [expr {$core_x + $macro_edge}]
+   }
+   if {$h > $shelf_h} { set shelf_h $h }
+
+   # Lower left corner: x as wanted, y so that the top of the macro is at
+   # the top of the shelf (first shelf: macro_edge below the top of the
+   # core); both snapped to the grid
+   set px [snap $x                           $core_x $site_w]
+   set py [snap [expr {$shelf_top - $h}]     $core_y $row_h]
 
    # Place the macro and lock it there (status LOCKED: placement will not
    # move it).
@@ -224,7 +252,7 @@ set y [expr {$core_y + $macro_edge}]   ;# wanted bottom edge of row 1
 set row 0
 foreach pair $fifo_rows {
    incr row
-   set orient [expr {$row == 2 ? "R0" : "MX"}]
+   set orient [expr {$row % 2 == 0 ? "R0" : "MX"}]
    # Left edge of the first macro, so that the second one ends macro_edge
    # before the right core edge (both macros have the same size)
    set m0 [[$block findInst [lindex $pair 0]] getMaster]
@@ -243,8 +271,9 @@ foreach pair $fifo_rows {
                $name [$master getName] $px $py $orient $w $h]
       set x [expr {$px + $w + $fifo_gap}]
    }
-   # Next row: after row 1 the channel, after row 2 only the two halos
-   set gap [expr {$row == 1 ? $fifo_channel : 2 * $macro_edge}]
+   # Next row: after an odd row the channel, after an even row only the
+   # two halos (back to back)
+   set gap [expr {$row % 2 == 1 ? $fifo_channel : 2 * $macro_edge}]
    set y [expr {$py + $h + $gap}]
 }
 
