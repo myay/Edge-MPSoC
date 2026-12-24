@@ -5,6 +5,8 @@
 #./run_soc_tb.sh uvm             # UVM, default test from soc_uvm_tb.sv
 #./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
 #./run_soc_tb.sh uvm debug       # with the RTL debug prints (DEBUG_PRINT)
+#./run_soc_tb.sh uvm bnn +UVM_TESTNAME=npu_bnn_rand_test   # BNN core WS 16/128 (split, xbuf, wpre)
+#./run_soc_tb.sh uvm -GBnnM=8 ...  # any parameter of the top module (Verilator -G)
 #verification/uvm/scripts/regress.sh 5 20   # UVM regression: 5 seeds x 20 jobs
 
 rm -rf obj_dir
@@ -23,21 +25,31 @@ case "${mode}" in
     tb)  tb_top_name=soc_tb;     filelists=(-f sources.f) ;;
     uvm) tb_top_name=soc_uvm_tb; filelists=(-f sources.f -f verification/uvm/uvm.f)
          vflags+=(--coverage-user) ;;   # covergroup bins -> obj_dir_uvm/coverage.dat
-    *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [+plusargs]"; exit 1 ;;
+    *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [bnn] [-G<param>=<value>] [+plusargs]"; exit 1 ;;
 esac
 
-# remaining arguments: "wf", "debug" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
+# BNN core of the verified layout candidate "WS 16/128" (split, xbuf, wpre);
+# the UVM testbench uses the stub unless NpuBnn=1
+bnn_params=(-GBnnM=16 -GBnnN=128 -GBnnDataflow=1 -GBnnSplit=1 -GBnnXbuf=1 -GBnnWpre=1)
+
+# remaining arguments: "wf", "debug", "bnn", -G parameters or plusargs for
+# the simulation (e.g. +UVM_TESTNAME=...)
 wave=0
 plusargs=()
+obj_suffix=""
 for a in "$@"; do
     case "$a" in
         wf)    wave=1; plusargs+=(+WAVES) ;;   # the UVM testbench dumps only with +WAVES
         debug) vflags+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
+        bnn)   vflags+=("${bnn_params[@]}"); obj_suffix="_bnn"
+               [ "${mode}" = uvm ] && vflags+=(-GNpuBnn=1) ;;
+        -G*)   vflags+=("$a") ;;            # parameter of the top module
         +*)    plusargs+=("$a") ;;
     esac
 done
 
-obj_dir="obj_dir_${mode}"
+# own build folder for the BNN build, so that stub and BNN builds coexist
+obj_dir="obj_dir_${mode}${obj_suffix}"
 rm -rf "${obj_dir}"
 
 printf "\n\nMode:       %s\nTop module: %s\nUVM Home:   %s\nOptions:    %s\n\n" "${mode}" "${tb_top_name}" "${UVM_HOME}" "${vflags[*]}"
