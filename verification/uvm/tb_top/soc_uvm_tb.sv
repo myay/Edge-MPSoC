@@ -13,8 +13,15 @@ module soc_uvm_tb;
    initial clk = 0;
    always #5 clk = ~clk;
 
+   // Reset: start at 1 and fall after 1 ns. The flip-flops with an
+   // asynchronous reset (always @(posedge clk or negedge rstn)) are only
+   // reset on a falling edge of rstn in simulation. Without it, the SPI
+   // clock-crossing FIFO (clocked by spi_sclk, which does not toggle here)
+   // is never reset, looks non-empty, and the SPI bridge writes garbage
+   // into the Exec SRAM. (Real flip-flops reset on the level.)
    initial begin
-      rst_n = 1'b0;
+      rst_n = 1'b1;
+      #1 rst_n = 1'b0;
       repeat (10) @(posedge clk);
       rst_n = 1'b1;
    end
@@ -118,4 +125,38 @@ module soc_uvm_tb;
       //run_test("base_test");
       run_test("soc_sram_read_write_test");
    end
+   // ---------------------------
+   // Firmware tests (fw_test): +FIRMWARE=<file.hex> (firmware/Makefile)
+   // loads a program into the Exec SRAM during the reset; PicoRV32 runs
+   // it. The exit of the firmware (simulation console in
+   // cpu_picorv32_axi.sv) or a CPU trap triggers the global event
+   // "fw_exit"; the exit code is in the config_db ("fw_exit_code",
+   // "fw_trap").
+   // ---------------------------
+   initial begin
+      string fw;
+      int    fd;
+      if ($value$plusargs("FIRMWARE=%s", fw)) begin
+         fd = $fopen(fw, "r");
+         if (fd == 0)
+           `uvm_fatal("soc_uvm_tb", $sformatf("firmware %s not found (build it with make -C firmware)", fw))
+         $fclose(fd);
+         #2;   // reset is low from 1 ns on (see above)
+         foreach (i_soc.i_ram_exec_slave_0.i_sram.mem[i])
+           i_soc.i_ram_exec_slave_0.i_sram.mem[i] = '0;
+         $readmemh(fw, i_soc.i_ram_exec_slave_0.i_sram.mem);
+         $display("[soc_uvm_tb] firmware %s loaded into the Exec SRAM", fw);
+      end
+   end
+
+   bit fw_exit_seen = 1'b0;
+   always @(posedge clk) begin
+      if (!fw_exit_seen && (i_soc.i_cpu_picorv32.sim_exit || i_soc.i_cpu_picorv32.trap_seen)) begin
+         fw_exit_seen = 1'b1;
+         uvm_config_db#(int unsigned)::set(null, "*", "fw_exit_code", i_soc.i_cpu_picorv32.sim_exit_code);
+         uvm_config_db#(bit)::set(null, "*", "fw_trap", !i_soc.i_cpu_picorv32.sim_exit);
+         uvm_event_pool::get_global("fw_exit").trigger();
+      end
+   end
+
 endmodule

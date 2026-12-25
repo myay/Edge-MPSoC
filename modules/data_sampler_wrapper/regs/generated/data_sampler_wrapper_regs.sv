@@ -230,6 +230,7 @@ module data_sampler_wrapper_regs (
         logic REG_WDMA_CTRL;
         logic REG_WDMA_STATUS;
         logic REG_WDMA_ERR;
+        logic REG_IRQ_EN;
     } decoded_reg_strb_t;
     decoded_reg_strb_t decoded_reg_strb;
     logic decoded_err;
@@ -247,8 +248,9 @@ module data_sampler_wrapper_regs (
         decoded_reg_strb.REG_WDMA_ADDR = cpuif_req_masked & (cpuif_addr == 5'h0);
         decoded_reg_strb.REG_WDMA_LEN = cpuif_req_masked & (cpuif_addr == 5'h4);
         decoded_reg_strb.REG_WDMA_CTRL = cpuif_req_masked & (cpuif_addr == 5'h8) & cpuif_req_is_wr;
-        decoded_reg_strb.REG_WDMA_STATUS = cpuif_req_masked & (cpuif_addr == 5'hc) & !cpuif_req_is_wr;
+        decoded_reg_strb.REG_WDMA_STATUS = cpuif_req_masked & (cpuif_addr == 5'hc);
         decoded_reg_strb.REG_WDMA_ERR = cpuif_req_masked & (cpuif_addr == 5'h10) & !cpuif_req_is_wr;
+        decoded_reg_strb.REG_IRQ_EN = cpuif_req_masked & (cpuif_addr == 5'h14);
         decoded_err = '0;
     end
 
@@ -281,6 +283,18 @@ module data_sampler_wrapper_regs (
                 logic load_next;
             } launch;
         } REG_WDMA_CTRL;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } done;
+        } REG_WDMA_STATUS;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } done;
+        } REG_IRQ_EN;
     } field_combo_t;
     field_combo_t field_combo;
 
@@ -300,6 +314,16 @@ module data_sampler_wrapper_regs (
                 logic value;
             } launch;
         } REG_WDMA_CTRL;
+        struct {
+            struct {
+                logic value;
+            } done;
+        } REG_WDMA_STATUS;
+        struct {
+            struct {
+                logic value;
+            } done;
+        } REG_IRQ_EN;
     } field_storage_t;
     field_storage_t field_storage;
 
@@ -367,6 +391,58 @@ module data_sampler_wrapper_regs (
         end
     end
     assign hwif_out.REG_WDMA_CTRL.launch.value = field_storage.REG_WDMA_CTRL.launch.value;
+    // Field: data_sampler_wrapper_regs.REG_WDMA_STATUS.done
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_WDMA_STATUS.done.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_WDMA_STATUS && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_WDMA_STATUS.done.value & ~(decoded_wr_data[1:1] & decoded_wr_biten[1:1]);
+            load_next_c = '1;
+        end else if(hwif_in.REG_WDMA_STATUS.done.hwset) begin // HW Set
+            next_c = '1;
+            load_next_c = '1;
+        end else if(hwif_in.REG_WDMA_STATUS.done.hwclr) begin // HW Clear
+            next_c = '0;
+            load_next_c = '1;
+        end
+        field_combo.REG_WDMA_STATUS.done.next = next_c;
+        field_combo.REG_WDMA_STATUS.done.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_WDMA_STATUS.done.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_WDMA_STATUS.done.load_next) begin
+                field_storage.REG_WDMA_STATUS.done.value <= field_combo.REG_WDMA_STATUS.done.next;
+            end
+        end
+    end
+    assign hwif_out.REG_WDMA_STATUS.done.value = field_storage.REG_WDMA_STATUS.done.value;
+    // Field: data_sampler_wrapper_regs.REG_IRQ_EN.done
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_IRQ_EN.done.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_IRQ_EN && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.REG_IRQ_EN.done.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
+            load_next_c = '1;
+        end
+        field_combo.REG_IRQ_EN.done.next = next_c;
+        field_combo.REG_IRQ_EN.done.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_IRQ_EN.done.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_IRQ_EN.done.load_next) begin
+                field_storage.REG_IRQ_EN.done.value <= field_combo.REG_IRQ_EN.done.next;
+            end
+        end
+    end
+    assign hwif_out.REG_IRQ_EN.done.value = field_storage.REG_IRQ_EN.done.value;
 
     //--------------------------------------------------------------------------
     // Write response
@@ -396,10 +472,13 @@ module data_sampler_wrapper_regs (
         end
         if(rd_mux_addr == 5'hc) begin
             readback_data_var[0] = hwif_in.REG_WDMA_STATUS.busy.next;
-            readback_data_var[1] = hwif_in.REG_WDMA_STATUS.done.next;
+            readback_data_var[1] = field_storage.REG_WDMA_STATUS.done.value;
         end
         if(rd_mux_addr == 5'h10) begin
             readback_data_var[3:0] = hwif_in.REG_WDMA_ERR.error.next;
+        end
+        if(rd_mux_addr == 5'h14) begin
+            readback_data_var[0] = field_storage.REG_IRQ_EN.done.value;
         end
         readback_data = readback_data_var;
         readback_done = decoded_req & ~decoded_req_is_wr;

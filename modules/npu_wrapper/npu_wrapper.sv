@@ -14,6 +14,9 @@
 //   - Status registers REG_RDMA_STATUS (0x18) and REG_WDMA_STATUS (0x1C):
 //     busy, done, error and the error code of each DMA, so that software
 //     can poll for the end of a job
+//   - Interrupt irq_o = REG_WDMA_STATUS.done && REG_IRQ_EN.done (0x20)
+//   - CPU writes to registers at addresses with bit 2 set (upper half of
+//     the 64-bit bus) are taken from the upper half
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -43,7 +46,13 @@ module npu_wrapper #(
                         // =========================================================================
 
                         output	    axi_data_req_t mst_req_o,
-                        input	    axi_data_resp_t mst_resp_i
+                        input	    axi_data_resp_t mst_resp_i,
+
+                        // =========================================================================
+                        // INTERRUPT (to PicoRV32 irq[3]): job done and enabled
+                        // =========================================================================
+
+                        output	    logic irq_o
                         );
 
    // =========================================================================
@@ -468,6 +477,11 @@ module npu_wrapper #(
       regs_hwif_in.REG_WDMA_STATUS.err_code.next = wdma_status_error;
    end
 
+   // interrupt: high while the job is done and the interrupt is enabled;
+   // cleared when software clears REG_WDMA_STATUS.done (write 1)
+   assign irq_o = regs_hwif_out.REG_WDMA_STATUS.done.value &&
+                  regs_hwif_out.REG_IRQ_EN.done.value;
+
    // =========================================================================
    // AXI MASTER PORT PACKING & STRUCTURAL TIEOFFS
    // =========================================================================
@@ -520,7 +534,11 @@ module npu_wrapper #(
    axi_to_axi_lite #(
                      .AxiAddrWidth    ( 32              ),
                      .AxiDataWidth    ( 64              ),
-                     .AxiIdWidth      ( 4               ),
+                     .AxiIdWidth      ( TB_ID_W_MST     ),
+                     // ID width behind the crossbar (axi_typedefs.svh): the upper bits hold
+                     // the index of the requesting port, which routes the response
+                     // back. With fewer bits, every response went to port 0 (BFM):
+                     // CPU and SPI register accesses never completed.
                      .AxiUserWidth    ( 1               ),
                      .AxiMaxWriteTxns ( 2               ),
                      .AxiMaxReadTxns  ( 2               ),
@@ -549,13 +567,18 @@ module npu_wrapper #(
 
    assign s_axil_awvalid     = axil_req.aw_valid;
    assign axil_resp.aw_ready = s_axil_awready;
-   assign s_axil_awaddr      = {27'h0, axil_req.aw.addr[4:0]};
+   assign s_axil_awaddr      = {26'h0, axil_req.aw.addr[5:0]};
    assign s_axil_awprot      = axil_req.aw.prot;
 
    assign s_axil_wvalid      = axil_req.w_valid;
    assign axil_resp.w_ready  = s_axil_wready;
-   assign s_axil_wdata       = axil_req.w.data[31:0];
-   assign s_axil_wstrb       = axil_req.w.strb[3:0];
+   // 32-bit register data from the 64-bit bus: the CPU (PicoRV32) puts a
+   // word at an address with bit 2 set (0x04, 0x0C, ...) into the upper half
+   // (strobes 7:4), the BFM always into the lower half (strobes 3:0). Take
+   // the half whose strobes are set (erratum E3 for CPU writes).
+   assign s_axil_wdata       = (axil_req.w.strb[3:0] != 4'h0) ? axil_req.w.data[31:0]
+                                                             : axil_req.w.data[63:32];
+   assign s_axil_wstrb       = axil_req.w.strb[3:0] | axil_req.w.strb[7:4];
 
    assign axil_resp.b_valid  = s_axil_bvalid;
    assign s_axil_bready      = axil_req.b_ready;
@@ -563,7 +586,7 @@ module npu_wrapper #(
 
    assign s_axil_arvalid     = axil_req.ar_valid;
    assign axil_resp.ar_ready = s_axil_arready;
-   assign s_axil_araddr      = {27'h0, axil_req.ar.addr[4:0]};
+   assign s_axil_araddr      = {26'h0, axil_req.ar.addr[5:0]};
    assign s_axil_arprot      = axil_req.ar.prot;
 
    assign axil_resp.r_valid  = s_axil_rvalid;

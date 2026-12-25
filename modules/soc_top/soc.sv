@@ -149,11 +149,21 @@ module soc #(
 
    typedef axi_pkg::xbar_rule_32_t my_xbar_rule_t;
 
+   // SRAM sizes: MemDepth words of 8 bytes (4096 -> 32 KiB each). The address
+   // windows below have exactly this size: an access behind the end gets a
+   // DECERR from the crossbar instead of wrapping around to the start of the
+   // SRAM. Note: the ASIC flow (asic/ihp130) is not adapted to these sizes;
+   // it is meant for the tag VT-2026-12.
+   localparam int unsigned ExecMemDepth = 4096;
+   localparam int unsigned DataMemDepth = 4096;
+   localparam logic [31:0] ExecMemBytes = ExecMemDepth * 8;
+   localparam logic [31:0] DataMemBytes = DataMemDepth * 8;
+
    localparam			  my_xbar_rule_t [3:0] xbar_addr_map = '{
 									 '{
 									   idx:        32'd3, // Data/DMA SRAM
 									   start_addr: 32'h10000000,
-									   end_addr:   32'h1000FFFF // 64KB Data SRAM
+									   end_addr:   32'h10000000 + DataMemBytes - 1 // 32 KiB Data SRAM
 									   },
 									 '{
 									   idx:        32'd2, // Data Sampler Config (Peripheral MMIO)
@@ -168,7 +178,7 @@ module soc #(
 									 '{
 									   idx:        32'd0, // Executable SRAM (Boot Space)
 									   start_addr: 32'h00000000,
-									   end_addr:   32'h0000FFFF // 64KB Exec SRAM
+									   end_addr:   ExecMemBytes - 1 // 32 KiB Exec SRAM
 									   }
 									 };
 
@@ -188,6 +198,12 @@ module soc #(
 		      );
 `endif
 
+   // interrupts of the peripherals: irq[3] NPU job done, irq[4] data
+   // sampler done (irq[2:0] are internal to PicoRV32)
+   logic	  npu_irq, ds_irq;
+   logic [31:0]	  cpu_irq;
+   assign cpu_irq = {27'b0, ds_irq, npu_irq, 3'b0};
+
    cpu_picorv32_axi #(
 		      .axi_req_t       ( slv_req_t ),
 		      .axi_resp_t      ( slv_resp_t ),
@@ -202,6 +218,7 @@ module soc #(
 `else
 					.cpu_trap   (),
 `endif
+					.irq_i      ( cpu_irq ),
 					.axi_req_o  ( slv_reqs[3] ),
 					.axi_resp_i ( slv_resps[3] )
 					//.axi_req_o  ( ),
@@ -292,7 +309,7 @@ module soc #(
 		    .AddrWidth ( SocAddrWidth ),
 		    .DataWidth ( SocDataWidth ),
 		    .IdWidth   ( 8 ),
-		    .MemDepth  ( 1024 ),
+		    .MemDepth  ( ExecMemDepth ),
 		    .InitFile  ( "/home/mikail/digital-design/Edge-MPSoC/app/firmware.hex" ),
 		    .axi_req_t ( mst_req_t ),
 		    .axi_resp_t( mst_resp_t )
@@ -319,7 +336,9 @@ module soc #(
 			      .slv_resp_o ( npu_config_isolated_resp ),
 
 			      .mst_req_o  ( slv_reqs[1] ),
-			      .mst_resp_i ( slv_resps[1] )
+			      .mst_resp_i ( slv_resps[1] ),
+
+			      .irq_o      ( npu_irq )
 			      );
 
    // Target 2: Data Sampler Module Configuration Port
@@ -337,7 +356,9 @@ module soc #(
 				    .slv_resp_o ( ds_config_isolated_resp ),
 
 				    .mst_req_o  ( slv_reqs[2] ),
-				    .mst_resp_i ( slv_resps[2] )
+				    .mst_resp_i ( slv_resps[2] ),
+
+				    .irq_o      ( ds_irq )
 				    );
 
    // Target 3: Data/DMA SRAM Module
@@ -345,7 +366,7 @@ module soc #(
 		    .AddrWidth ( SocAddrWidth ),
 		    .DataWidth ( SocDataWidth ),
 		    .IdWidth   ( 8 ),
-		    .MemDepth  ( 1024 ),
+		    .MemDepth  ( DataMemDepth ),
 		    .InitFile  ( "/home/mikail/digital-design/Edge-MPSoC/modules/sram_node/sram_init.mem" ),
 		    .axi_req_t ( mst_req_t ),
 		    .axi_resp_t( mst_resp_t )

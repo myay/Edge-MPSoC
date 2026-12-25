@@ -5,14 +5,15 @@ package data_sampler_wrapper_regs_pkg;
 
     localparam DATA_SAMPLER_WRAPPER_REGS_DATA_WIDTH = 32;
     localparam DATA_SAMPLER_WRAPPER_REGS_MIN_ADDR_WIDTH = 5;
-    localparam DATA_SAMPLER_WRAPPER_REGS_SIZE = 'h14;
+    localparam DATA_SAMPLER_WRAPPER_REGS_SIZE = 'h18;
 
     typedef struct {
         logic next;
     } data_sampler_wrapper_regs__REG_WDMA_STATUS__busy__in_t;
 
     typedef struct {
-        logic next;
+        logic hwclr;
+        logic hwset;
     } data_sampler_wrapper_regs__REG_WDMA_STATUS__done__in_t;
 
     typedef struct {
@@ -58,8 +59,26 @@ package data_sampler_wrapper_regs_pkg;
     } data_sampler_wrapper_regs__REG_WDMA_CTRL__out_t;
 
     typedef struct {
+        logic value;
+    } data_sampler_wrapper_regs__REG_WDMA_STATUS__done__out_t;
+
+    typedef struct {
+        data_sampler_wrapper_regs__REG_WDMA_STATUS__done__out_t done;
+    } data_sampler_wrapper_regs__REG_WDMA_STATUS__out_t;
+
+    typedef struct {
+        logic value;
+    } data_sampler_wrapper_regs__REG_IRQ_EN__done__out_t;
+
+    typedef struct {
+        data_sampler_wrapper_regs__REG_IRQ_EN__done__out_t done;
+    } data_sampler_wrapper_regs__REG_IRQ_EN__out_t;
+
+    typedef struct {
         data_sampler_wrapper_regs__REG_WDMA_ADDR__out_t REG_WDMA_ADDR;
         data_sampler_wrapper_regs__REG_WDMA_LEN__out_t REG_WDMA_LEN;
         data_sampler_wrapper_regs__REG_WDMA_CTRL__out_t REG_WDMA_CTRL;
+        data_sampler_wrapper_regs__REG_WDMA_STATUS__out_t REG_WDMA_STATUS;
+        data_sampler_wrapper_regs__REG_IRQ_EN__out_t REG_IRQ_EN;
     } data_sampler_wrapper_regs__out_t;
 endpackage

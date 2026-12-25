@@ -22,8 +22,15 @@ module soc_tb;
    initial begin
       $dumpfile("dump.fst");
       $dumpvars(0, soc_tb); // Make sure this matches your TB module name
-      rst_n = 0;
-      #50 rst_n = 1;
+      // Reset: start at 1 and fall after 1 ns. The flip-flops with an
+      // asynchronous reset (always @(posedge clk or negedge rstn)) are only
+      // reset on a falling edge of rstn in simulation. Without it, the SPI
+      // clock-crossing FIFO (clocked by spi_sclk, which does not toggle here)
+      // is never reset, looks non-empty, and the SPI bridge writes garbage
+      // into the Exec SRAM. (Real flip-flops reset on the level.)
+      rst_n = 1;
+      #1 rst_n = 0;
+      #49 rst_n = 1;
 
       // --- Write Phase ---
       //$display(">>>[TB] Starting AXI Write SRAM exec");
@@ -73,19 +80,44 @@ module soc_tb;
       i_soc.i_cpu_bfm.axi_write(32'h4001_0008, 64'h0000_0000_0000_0001);
       $display(">>>[TB] End DS wdma configuration.");
 
-      /* -----\/----- EXCLUDED -----\/-----
-       // Wait for completion by polling the Busy bit
-       while (read_reg(REG_WDMA_STATUS) & 0x1) {
-       // Wait...
-       }
-       // Check if it threw an error during the transfer
-       uint32_t err = read_reg(REG_WDMA_ERR);
-       if (err != 0) {
-       printf("DMA AXI Error Code: %d\n", err);
-       }
-       -----/\----- EXCLUDED -----/\----- */
-      
-      # 1000;
+      // Wait for the end of the transfer, as firmware would:
+      //   while (!(read_reg(REG_WDMA_STATUS) & 0x2)) { }   // done (bit 1)
+      //   uint32_t err = read_reg(REG_WDMA_ERR);           // 0: no error
+      //   write_reg(REG_WDMA_STATUS, 0x2);                 // clear done
+      // then check the samples: the dummy generator writes 2, 3, 4, ...
+      // (one 64-bit word per beat), 32 bytes = 4 words
+      begin : wait_ds_done
+         logic [63:0] st, err, d;
+         int          polls, errors;
+         polls = 0;
+         do begin
+            i_soc.i_cpu_bfm.axi_read(32'h4001_000C, st);
+            polls++;
+         end while (!st[1] && polls < 1000);
+         i_soc.i_cpu_bfm.axi_read(32'h4001_0010, err);
+         if (!st[1])
+           $display(">>>[TB] FAIL: DS not done after %0d status reads (status=%h)", polls, st[31:0]);
+         else if (err[3:0] != 4'h0)
+           $display(">>>[TB] FAIL: DS transfer finished with error code %0d", err[3:0]);
+         else
+           $display(">>>[TB] DS done after %0d status read(s) (status=%h)", polls, st[31:0]);
+         i_soc.i_cpu_bfm.axi_write(32'h4001_000C, 64'h0000_0000_0000_0002);
+
+         errors = 0;
+         for (int i = 0; i < 4; i++) begin
+            i_soc.i_cpu_bfm.axi_read(32'h1000_00B8 + 8*i, d);
+            if (d !== 64'(i + 2)) begin
+               $display(">>>[TB] ERROR: DS addr=%h data=%h, expected %h",
+                        32'h1000_00B8 + 8*i, d, 64'(i + 2));
+               errors++;
+            end
+         end
+         if (errors == 0)
+           $display(">>>[TB] SUCCESS: DS wrote 32 bytes correctly");
+         else
+           $display(">>>[TB] FAIL: DS data, %0d error(s)", errors);
+      end
+
       $display(">>>[TB] Starting NPU rdma via AXI Bus...");
 
       // 1. Write the Source SRAM Base Address to REG_RDMA_ADDR (Offset 0x0)

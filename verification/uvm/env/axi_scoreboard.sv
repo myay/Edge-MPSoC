@@ -34,8 +34,15 @@ class axi_scoreboard extends uvm_scoreboard;
    // (NPU, data sampler) are not memory: hardware changes them (e.g. the
    // NPU status register), so they are not checked here.
    function bit is_memory(logic [31:0] addr);
-      return (addr inside {[32'h0000_0000 : 32'h0000_FFFF]}) ||   // Exec SRAM
-             (addr inside {[32'h1000_0000 : 32'h1000_FFFF]});     // Data SRAM
+      return (addr inside {[32'h0000_0000 : 32'h0000_7FFF]}) ||   // Exec SRAM (32 KiB)
+             (addr inside {[32'h1000_0000 : 32'h1000_7FFF]});     // Data SRAM (32 KiB)
+   endfunction
+
+   // Memory written by a DMA (e.g. the data sampler): the CPU monitor does
+   // not see these writes, so the test tells the golden model what the DMA
+   // must have written. A later CPU read is then checked against it.
+   function void dma_write(logic [31:0] addr, logic [63:0] data);
+      golden_mem[addr] = data;
    endfunction
 
    virtual function void write(axi_transaction trans);

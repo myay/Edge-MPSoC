@@ -8,9 +8,10 @@ Edge-MPSoC: Open-source SoC framework for edge AI, covering RTL design, simulati
 ## Directory Overview
 
 * **`app/`**: Contains application source files (`start.s`) and the linker script (`sections.lds`). These are compiled into executable binaries for SRAM.
+* **`firmware/`**: Firmware for PicoRV32 with tests: a bare-metal boot test and a FreeRTOS port with a demo ([firmware README](firmware/)).
 * **`include/`**: Contains global SystemVerilog header files (e.g., `typedef.svh`).
 * **`modules/`**: Contains RTL designs (CPU, interconnects, wrappers, generated registers) and memory models (SRAM).
-* **`deps/`**: External dependencies as git submodules ([axi](https://github.com/pulp-platform/axi), [common_cells](https://github.com/pulp-platform/common_cells)), pinned to tested commits.
+* **`deps/`**: External dependencies as git submodules ([axi](https://github.com/pulp-platform/axi), [common_cells](https://github.com/pulp-platform/common_cells), [FreeRTOS-Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel)), pinned to tested commits.
 * **`verification/`**: UVM testbench, environment and agents ([UVM README](verification/uvm/)).
 * **`fpga/`**: Vivado synthesis/implementation flow, filelists and timing constraints ([FPGA README](fpga/boards/test/)).
 * **`asic/`**: Open-source ASIC flow for the IHP SG13G2 130 nm PDK (Yosys, OpenSTA, OpenROAD), filelists and SRAM blackboxes ([ASIC README](asic/ihp130/)).
@@ -24,12 +25,12 @@ Ensure the following tools and toolchains are installed on your system:
 * [Verilator](https://www.veripool.org/verilator/) – Verilog/SystemVerilog simulator (v5.020, v5.026, and v5.052 have been confirmed to work with this repo)
 * [Surfer](https://surfer-project.org/) – Waveform viewer
 * [PeakRDL](https://github.com/SystemRDL/PeakRDL) – SystemRDL toolchain for register generation
-* [RISC-V GCC Toolchain](https://github.com/riscv-collab/riscv-gnu-toolchain) – Cross-compiler toolchain for RISC-V target architectures
+* [RISC-V GCC Toolchain](https://github.com/riscv-collab/riscv-gnu-toolchain) – Cross-compiler toolchain for RISC-V target architectures (needs the `rv32i`/`ilp32` libraries; the prebuilt [xPack GCC](https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases) 14.3 has been confirmed to work, see the [firmware README](firmware/))
 * [liblz4](https://packages.debian.org/sid/liblz4-dev) – Compression library, install with `sudo apt-get install liblz4-dev`
 
 ### Getting the Sources
 
-The external dependencies (`axi`, `common_cells`) are included as git submodules in `deps/` and pinned to tested commits. Clone with:
+The external dependencies (`axi`, `common_cells`, `FreeRTOS-Kernel`) are included as git submodules in `deps/` and pinned to tested commits. Clone with:
 
 ```bash
 git clone --recursive https://github.com/myay/Edge-MPSoC.git
@@ -46,6 +47,26 @@ git submodule update --init
 ### Memory Initialization
 
 Update the location of data and exec SRAM init files (.Initfile) in `modules/soc_top/soc.sv` (firmware compilation steps are below) and for the data ram init file run `gen_mem.sh 1024` in `modules/sram_node`.
+
+The firmware tests do not need the init file of the Exec SRAM: the testbenches load a program with `+FIRMWARE=<file.hex>` during reset.
+
+### Memory map and interrupts
+
+| Address | Size | Target |
+| --- | --- | --- |
+| `0x0000_0000` | 32 KiB | Exec SRAM (`ExecMemDepth` = 4096 words of 8 bytes in `soc.sv`) |
+| `0x1000_0000` | 32 KiB | Data SRAM (`DataMemDepth` = 4096) |
+| `0x4000_0000` | 64 KiB | NPU registers |
+| `0x4001_0000` | 64 KiB | data sampler registers |
+
+The SRAM windows of the crossbar have exactly the size of the SRAM: an access
+behind the end gets a DECERR (before, the 64 KiB window wrapped around in the
+8 KiB SRAM). The NPU and sampler DMAs reach only the Data SRAM.
+
+PicoRV32 interrupts (`modules/picorv32/cpu_picorv32_axi.sv`, PicoRV32 IRQ
+scheme with entry at `0x10`): 0 timer, 1 ECALL/EBREAK/illegal instruction,
+2 bus error, 3 NPU job done, 4 data sampler done. IRQ 3 and 4 are high while
+`done` is set and enabled in `REG_IRQ_EN`; clearing `done` clears them.
 
 ---
 
@@ -73,6 +94,7 @@ peakrdl regblock data_sampler_wrapper_regs.rdl -o generated/ --cpuif axi4-lite-f
 | `0x14` | `REG_WDMA_CTRL` | W | write 1: start the write DMA |
 | `0x18` | `REG_RDMA_STATUS` | R / W1C | read DMA status (fields below) |
 | `0x1C` | `REG_WDMA_STATUS` | R / W1C | write DMA status (fields below) |
+| `0x20` | `REG_IRQ_EN` | RW | bit 0 `done`: interrupt (IRQ 3) while `REG_WDMA_STATUS.done` = 1 |
 
 Both status registers have the same fields:
 
@@ -88,9 +110,34 @@ A job: program and start both DMAs, poll `REG_WDMA_STATUS` until `done` = 1
 `0x6` to both to clear `done` and `error`. Start a DMA again only when its
 `busy` = 0.
 
+### Data sampler registers (base `0x4001_0000`, `data_sampler_wrapper_regs.rdl`)
+
+| Offset | Register | Access | Description |
+| --- | --- | --- | --- |
+| `0x00` | `REG_WDMA_ADDR` | RW | destination address of the samples (8-byte aligned) |
+| `0x04` | `REG_WDMA_LEN` | RW | transfer length in bytes (at least 8) |
+| `0x08` | `REG_WDMA_CTRL` | W | write 1: launch the transfer |
+| `0x0C` | `REG_WDMA_STATUS` | R / W1C | bit 0 `busy`: a launched transfer has not finished; bit 1 `done` (W1C): the samples are in memory (all write responses received), also cleared by the next launch |
+| `0x10` | `REG_WDMA_ERR` | R | error code of the last transfer (0: none, 6/7: write SLVERR/DECERR), cleared by the next launch |
+| `0x14` | `REG_IRQ_EN` | RW | bit 0 `done`: interrupt (IRQ 4) while `REG_WDMA_STATUS.done` = 1 |
+
+A transfer: launch, poll `REG_WDMA_STATUS` until `done` = 1, read
+`REG_WDMA_ERR`, then write `0x2` to clear `done`. Launch again only when
+`busy` = 0.
+
 ---
 
 ## Firmware Compilation
+
+The firmware tests (bare-metal boot test, FreeRTOS demo) have their own
+Makefile, see the [firmware README](firmware/):
+
+```bash
+make -C firmware                                          # build/<name>.hex
+./run_soc_tb.sh fw +FIRMWARE=firmware/build/freertos_demo.hex
+```
+
+The steps below compile the small example in `app/`.
 
 ### 1. Assemble & Link ELF
 
@@ -138,6 +185,7 @@ first argument selects the testbench (default: `tb`):
 | ----- | ------------ | ------------------------------------ |
 | `tb`  | `soc_tb`     | `sources.f`                          |
 | `uvm` | `soc_uvm_tb` | `sources.f`, `verification/uvm/uvm.f` |
+| `fw`  | `soc_fw_tb`  | `sources.f`, `verification/firmware/soc_fw_tb.sv` (PicoRV32 runs `+FIRMWARE=<file.hex>`) |
 
 ```bash
 # Normal testbench (without waveform output)
@@ -151,9 +199,12 @@ first argument selects the testbench (default: `tb`):
 
 # UVM testbench, select a test, with waveforms
 ./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
+
+# Firmware testbench: PicoRV32 runs a program (make -C firmware first)
+./run_soc_tb.sh fw +FIRMWARE=firmware/build/boot_test.hex
 ```
 
-Each mode builds into its own folder (`obj_dir_tb/`, `obj_dir_uvm/`); the
+Each mode builds into its own folder (`obj_dir_tb/`, `obj_dir_uvm/`, `obj_dir_fw/`); the
 waveform is written to `dump.fst` in that folder.
 
 ---
@@ -177,10 +228,8 @@ See the [ASIC README](asic/ihp130/) for installing the tools and the PDK, runnin
 ---
 
 TODOs:
-- picorv32 integration test
 - axi_spi_slave integration test
 - improve UVM flow
-- cpu (picorv32) bootup test with sanity checks
 - improve c-to-hex flow
 - set up nightly regression
 - FPGA prototyping on a board

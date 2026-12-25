@@ -161,6 +161,8 @@ A test is found by name only if it is registered with
 | `npu_stub_rand_test` | `NUM_JOBS` random NPU jobs on the stub: random addresses, lengths (1–2048 bytes) and data patterns |
 | `npu_stub_corner_test` | directed corner cases found as coverage holes: one beat, one byte, 4 KiB crossings (read and write), the longest job, all-ones data |
 | `npu_status_test` | the NPU status registers `REG_RDMA_STATUS` and `REG_WDMA_STATUS`: reset value, busy, done, write-1-to-clear, and the error flag and code of each DMA (DMA access to the Exec SRAM, which the crossbar answers with DECERR) |
+| `sampler_status_test` | the data sampler status register `REG_WDMA_STATUS` and `REG_WDMA_ERR`: reset value, busy for the whole transfer, done as a flag (write-1-to-clear, cleared by the next launch), the samples in memory at done (checked by the SoC scoreboard), and the error code (write to the Exec SRAM: DECERR) |
+| `fw_test` | PicoRV32 runs a firmware program (`+FIRMWARE=firmware/build/<name>.hex`, see the [firmware README](../../firmware/)); exit code 0 is a pass, another code, a CPU trap or a timeout (`+FW_TIMEOUT_US`, default 50 000 us) is an error |
 
 Examples:
 
@@ -221,7 +223,7 @@ excluded. Per file: statement blocks, branches (if/else, case) and toggles
 code coverage of all runs; annotated sources are in `regress_out/annotated/`.
 
 Code coverage complements functional coverage: it shows RTL that no test
-exercised (e.g. the data sampler, which no UVM test uses yet), but not whether
+exercised, but not whether
 results were checked. Toggle coverage of wide AXI fields (address high bits,
 IDs, `prot`, `qos`) stays low by design; read it per signal (`-u`).
 
@@ -236,7 +238,10 @@ The script
 
 1. builds the model once (`run_soc_tb.sh uvm`, log in `regress_out/build.log`);
 2. runs `soc_sram_read_write_test`, `npu_stub_smoke_test`,
-   `npu_stub_corner_test`, `npu_status_test` and `npu_stub_rand_test` with
+   `npu_stub_corner_test`, `npu_status_test`, `sampler_status_test`,
+   `fw_test` with `boot_test` and `freertos_demo` (built with
+   `make -C firmware`; skipped if no RISC-V GCC is found) and
+   `npu_stub_rand_test` with
    seeds 1..N, each in its
    own folder `regress_out/<run>/` (`sim.log`, `coverage.dat`);
 3. prints one PASS/FAIL line per run (PASS: report summary reached, 0
@@ -316,7 +321,7 @@ set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_typ
 | `tb_top/` | testbench top (`soc_uvm_tb.sv`), BFM interface |
 | `common/` | generic AXI monitor: interface, connect macro, item, monitor class |
 | `agents/cpu_axi_agent/` | CPU AXI agent (drives the CPU BFM) |
-| `agents/cpu_axi_agent/sequences/` | sequences: SRAM test, NPU smoke job, NPU register access (`npu_reg_seq`: register map, `wait_done`), NPU job (random or fixed workload), status register test |
+| `agents/cpu_axi_agent/sequences/` | sequences: SRAM test, NPU smoke job, register access through the CPU BFM (`cpu_reg_seq`: `read`/`write`), NPU register access (`npu_reg_seq`: register map, `wait_done`), NPU job (random or fixed workload), NPU and data sampler status register tests |
 | `env/` | SoC environment and scoreboard; NPU job, workload, observer, reference model base, scoreboard, coverage |
 | `accel/stub/` | accelerator-specific part for the stub: reference model |
 | `tests/` | tests and `test_pkg.sv` |

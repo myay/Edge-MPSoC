@@ -4,3 +4,6 @@
 [submodule "deps/common_cells"]
 	path = deps/common_cells
 	url = https://github.com/pulp-platform/common_cells.git
+[submodule "deps/FreeRTOS-Kernel"]
+	path = deps/FreeRTOS-Kernel
+	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git

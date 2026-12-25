@@ -33,9 +33,11 @@ import uvm_pkg::*;
 `include "npu_stub_ref_model.sv"
 
 // NPU sequences (use npu_workload)
+`include "cpu_reg_seq.sv"
 `include "npu_reg_seq.sv"
 `include "npu_job_seq.sv"
 `include "npu_status_seq.sv"
+`include "sampler_status_seq.sv"
    
 // Tests
 `include "base_test.sv"
@@ -45,4 +47,6 @@ import uvm_pkg::*;
 `include "npu_stub_rand_test.sv"
 `include "npu_stub_corner_test.sv"
 `include "npu_status_test.sv"
+`include "sampler_status_test.sv"
+`include "fw_test.sv"
 endpackage
