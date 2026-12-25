@@ -82,8 +82,7 @@ if {$pads} {
 #   Macros are placed by hand here: they are few, so a deliberate position is
 #   easy and easy to explain. Both macro types have all signal pins (Metal2)
 #   on their bottom edge; the pins must face standard cells.
-#   - main SRAMs (RM_IHPSG13_1P_2048x64, 784 x 627 um, 2x; with MemDepth
-#     1024: RM_IHPSG13_1P_1024x64, 784 x 336 um): at the top edge
+#   - main SRAMs (RM_IHPSG13_1P_1024x64, 784 x 336 um, 2x): at the top edge
 #     of the core, side by side, orientation R0 (pins at the bottom, facing
 #     the core below)
 #   - DMA FIFO macros (RM_IHPSG13_2P_64x32, 703 x 75 um, 6x = 3 FIFOs with 2

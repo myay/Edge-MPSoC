@@ -107,7 +107,7 @@ add_pdn_connect -grid core -layers {TopMetal1 TopMetal2}
 #   the TopMetal2 stripes above the macro down to its Metal4 power pins.
 # -----------------------------------------------------------------------------
 
-define_pdn_grid -name sram -macro -cells {RM_IHPSG13_1P_1024x64_c2_bm_bist RM_IHPSG13_1P_2048x64_c2_bm_bist} \
+define_pdn_grid -name sram -macro -cells RM_IHPSG13_1P_1024x64_c2_bm_bist \
    -voltage_domains CORE -grid_over_boundary
 add_pdn_connect -grid sram -layers {Metal4 TopMetal2}
 

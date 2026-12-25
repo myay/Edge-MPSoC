@@ -149,11 +149,11 @@ module soc #(
 
    typedef axi_pkg::xbar_rule_32_t my_xbar_rule_t;
 
-   // SRAM sizes: MemDepth words of 8 bytes (4096 -> 32 KiB each). Note: the
-   // ASIC SRAM wrapper (asic/ihp130/sram) has macros only for 1024 and 2048
-   // words. The address windows below have exactly this size: an access
-   // behind the end gets a DECERR from the crossbar instead of wrapping
-   // around to the start of the SRAM.
+   // SRAM sizes: MemDepth words of 8 bytes (4096 -> 32 KiB each). The address
+   // windows below have exactly this size: an access behind the end gets a
+   // DECERR from the crossbar instead of wrapping around to the start of the
+   // SRAM. Note: the ASIC flow (asic/ihp130) is not adapted to these sizes;
+   // it is meant for the tag VT-2026-12.
    localparam int unsigned ExecMemDepth = 4096;
    localparam int unsigned DataMemDepth = 4096;
    localparam logic [31:0] ExecMemBytes = ExecMemDepth * 8;

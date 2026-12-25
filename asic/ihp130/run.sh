@@ -286,7 +286,6 @@ run_lec() {
    local read_libs
    read_libs="read_liberty -ignore_miss_func ${libs_ref}/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib
 read_liberty -lib ${libs_ref}/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_typ_1p20V_25C.lib
-read_liberty -lib ${libs_ref}/sg13g2_sram/lib/RM_IHPSG13_1P_2048x64_c2_bm_bist_typ_1p20V_25C.lib
 read_liberty -lib ${libs_ref}/sg13g2_sram/lib/RM_IHPSG13_2P_64x32_c2_typ_1p20V_25C.lib
 read_liberty -lib ${libs_ref}/sg13g2_io/lib/sg13g2_io_typ_1p2V_3p3V_25C.lib
 read_verilog -lib <<EOT
