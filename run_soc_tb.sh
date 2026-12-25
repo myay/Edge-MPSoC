@@ -6,6 +6,7 @@
 #./run_soc_tb.sh uvm +UVM_TESTNAME=soc_sram_read_write_test wf
 #./run_soc_tb.sh uvm debug       # with the RTL debug prints (DEBUG_PRINT)
 #./run_soc_tb.sh uvm cov         # with code coverage of the own RTL (obj_dir_uvm/coverage.dat)
+#./run_soc_tb.sh fw +FIRMWARE=firmware/build/boot_test.hex   # PicoRV32 runs a program (make -C firmware)
 #verification/uvm/scripts/regress.sh 5 20   # UVM regression: 5 seeds x 20 jobs
 
 rm -rf obj_dir
@@ -17,14 +18,15 @@ export UVM_HOME="${UVM_HOME:-/home/mikail/digital-design/uvm/uvm-verilator/src}"
 mode="tb"
 vflags=()   # extra Verilator options (mode, debug)
 case "${1:-}" in
-    tb|uvm) mode="$1"; shift ;;
+    tb|uvm|fw) mode="$1"; shift ;;
 esac
 
 case "${mode}" in
     tb)  tb_top_name=soc_tb;     filelists=(-f sources.f) ;;
     uvm) tb_top_name=soc_uvm_tb; filelists=(-f sources.f -f verification/uvm/uvm.f)
          vflags+=(--coverage-user) ;;   # covergroup bins -> obj_dir_uvm/coverage.dat
-    *)   echo "Usage: $0 [tb|uvm] [wf] [debug] [cov] [+plusargs]"; exit 1 ;;
+    fw)  tb_top_name=soc_fw_tb;  filelists=(-f sources.f verification/firmware/soc_fw_tb.sv) ;;
+    *)   echo "Usage: $0 [tb|uvm|fw] [wf] [debug] [cov] [+plusargs]"; exit 1 ;;
 esac
 
 # remaining arguments: "wf", "debug" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
