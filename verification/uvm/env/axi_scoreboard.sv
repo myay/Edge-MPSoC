@@ -34,8 +34,8 @@ class axi_scoreboard extends uvm_scoreboard;
    // (NPU, data sampler) are not memory: hardware changes them (e.g. the
    // NPU status register), so they are not checked here.
    function bit is_memory(logic [31:0] addr);
-      return (addr inside {[32'h0000_0000 : 32'h0000_FFFF]}) ||   // Exec SRAM
-             (addr inside {[32'h1000_0000 : 32'h1000_FFFF]});     // Data SRAM
+      return (addr inside {[32'h0000_0000 : 32'h0000_3FFF]}) ||   // Exec SRAM (16 KiB)
+             (addr inside {[32'h1000_0000 : 32'h1000_3FFF]});     // Data SRAM (16 KiB)
    endfunction
 
    // Memory written by a DMA (e.g. the data sampler): the CPU monitor does

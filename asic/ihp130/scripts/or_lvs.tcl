@@ -35,6 +35,7 @@ load_checkpoint 8_drt
 set cdl_files [list \
    "$libs_ref/sg13g2_stdcell/cdl/sg13g2_stdcell.cdl" \
    "$libs_ref/sg13g2_sram/cdl/RM_IHPSG13_1P_1024x64_c2_bm_bist.cdl" \
+   "$libs_ref/sg13g2_sram/cdl/RM_IHPSG13_1P_2048x64_c2_bm_bist.cdl" \
    "$libs_ref/sg13g2_sram/cdl/RM_IHPSG13_2P_64x32_c2.cdl" \
 ]
 if {$pads} {

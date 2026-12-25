@@ -52,6 +52,7 @@ set tech_lef  "$libs_ref/sg13g2_stdcell/lef/sg13g2_tech.lef"
 set cell_lefs [list \
    "$libs_ref/sg13g2_stdcell/lef/sg13g2_stdcell.lef" \
    "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_1P_1024x64_c2_bm_bist.lef" \
+   "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_1P_2048x64_c2_bm_bist.lef" \
    "$libs_ref/sg13g2_sram/lef/RM_IHPSG13_2P_64x32_c2.lef" \
 ]
 if {$pads} { lappend cell_lefs "$libs_ref/sg13g2_io/lef/sg13g2_io.lef" }
@@ -80,6 +81,7 @@ if {$pads} { lappend cell_lefs $bondpad_lef }
 set cell_gds [list \
    "$libs_ref/sg13g2_stdcell/gds/sg13g2_stdcell.gds" \
    "$libs_ref/sg13g2_sram/gds/RM_IHPSG13_1P_1024x64_c2_bm_bist.gds" \
+   "$libs_ref/sg13g2_sram/gds/RM_IHPSG13_1P_2048x64_c2_bm_bist.gds" \
    "$libs_ref/sg13g2_sram/gds/RM_IHPSG13_2P_64x32_c2.gds" \
 ]
 if {$pads} {
@@ -102,6 +104,7 @@ switch $pnr_corner {
 set libs [list \
    "$libs_ref/sg13g2_stdcell/lib/sg13g2_stdcell_${stdcell_corner}.lib" \
    "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_1024x64_c2_bm_bist_${sram_corner}.lib" \
+   "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_1P_2048x64_c2_bm_bist_${sram_corner}.lib" \
    "$libs_ref/sg13g2_sram/lib/RM_IHPSG13_2P_64x32_c2_${sram_corner}.lib" \
 ]
 if {$pads} {

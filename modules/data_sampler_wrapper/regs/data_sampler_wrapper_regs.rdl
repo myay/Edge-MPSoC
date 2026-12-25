@@ -51,8 +51,8 @@ addrmap data_sampler_wrapper_regs {
 
         field {
             name = "Transfer Complete";
-            desc = "Set when the WDMA has written the last sample (all write responses received). Cleared by writing 1, and by the next launch.";
-            hw=na; sw=rw; woclr; hwset; hwclr;
+            desc = "Set when the WDMA has written the last sample (all write responses received). Cleared by writing 1, and by the next launch. Drives the sampler interrupt (REG_IRQ_EN).";
+            hw=r; sw=rw; woclr; hwset; hwclr;
         } done[1:1] = 0;
     } REG_WDMA_STATUS @0xC;
 
@@ -61,6 +61,23 @@ addrmap data_sampler_wrapper_regs {
         desc = "Captures m_axis_write_desc_status_error on completion.";
         field { hw=w; sw=r; reset = 4'h0; } error[4] = 0;
     } REG_WDMA_ERR @0x10;
+
+    // =========================================================================
+    // INTERRUPT
+    // =========================================================================
+    // The sampler interrupt (PicoRV32 irq[4]) is high while
+    // REG_WDMA_STATUS.done = 1 and enabled here. The interrupt handler
+    // clears done (write 1), which also clears the interrupt.
+
+    reg {
+        name = "Interrupt Enable";
+
+        field {
+            name = "Transfer Complete Interrupt Enable";
+            desc = "1: interrupt while REG_WDMA_STATUS.done = 1.";
+            hw=r; sw=rw;
+        } done[0:0] = 0;
+    } REG_IRQ_EN @0x14;
 };
 
 // peakrdl html data_sampler_wrapper_regs.rdl -o ./docs/register_map/

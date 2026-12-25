@@ -11,9 +11,9 @@ typedef enum { PAT_RANDOM, PAT_ZERO, PAT_ONES, PAT_INCR, PAT_ALT } npu_pattern_e
 class npu_workload extends uvm_sequence_item;
    `uvm_object_utils(npu_workload)
 
-   // data SRAM: 8 KiB physical at 0x1000_0000 (the window is larger, but aliases)
+   // data SRAM: 16 KiB at 0x1000_0000 (soc.sv: DataMemDepth x 8 bytes)
    localparam bit [31:0] MEM_BASE = 32'h1000_0000;
-   localparam bit [31:0] MEM_SIZE = 32'h0000_2000;
+   localparam bit [31:0] MEM_SIZE = 32'h0000_4000;
    localparam bit [31:0] MEM_END  = MEM_BASE + MEM_SIZE;   // first byte after the SRAM
 
    rand bit [31:0]	 src_addr;   // read DMA source

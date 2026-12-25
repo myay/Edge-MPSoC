@@ -1,3 +1,17 @@
+// ============================================================================
+// PicoRV32 (RV32I) with AXI master port.
+// Interrupts (PicoRV32 IRQ scheme, custom instructions getq/setq/retirq/
+// maskirq/timer, entry at PROGADDR_IRQ = 0x10):
+//   irq[0]  built-in timer (timer instruction)
+//   irq[1]  ECALL / EBREAK / illegal instruction
+//   irq[2]  bus error (misaligned access)
+//   irq[3]  NPU job done       (level, from irq_i[3])
+//   irq[4]  data sampler done  (level, from irq_i[4])
+// Simulation only: CPU writes to 0x2000_0000 (one character) and
+// 0x2000_0004 (exit code, 0 = pass) form a console for the firmware tests.
+// These addresses are not mapped (the crossbar answers DECERR, which the
+// CPU ignores), so they do nothing in hardware.
+// ============================================================================
 module cpu_picorv32_axi #(
 			  parameter		 type axi_req_t = logic, 
 			  parameter		 type axi_resp_t = logic, 
@@ -8,6 +22,7 @@ module cpu_picorv32_axi #(
 			     input logic  clk,
 			     input logic  resetn, 
 			     output logic cpu_trap,
+			     input  logic [31:0] irq_i,   // irq[31:3] from peripherals (level)
 
 			     output	  axi_req_t axi_req_o,
 			     input	  axi_resp_t axi_resp_i
@@ -36,7 +51,12 @@ module cpu_picorv32_axi #(
    // 1. Instantiate the Bare-Metal PicoRV32 Core
    picorv32_axi #(
 		  .PROGADDR_RESET(32'h0000_0000), 
-		  .ENABLE_COUNTERS(0), .ENABLE_MUL(0), .ENABLE_DIV(0), .BARREL_SHIFTER(1)              
+		  .ENABLE_COUNTERS(0), .ENABLE_MUL(0), .ENABLE_DIV(0), .BARREL_SHIFTER(1),
+		  // interrupts: timer, ECALL, bus error, NPU, data sampler
+		  .ENABLE_IRQ(1), .ENABLE_IRQ_QREGS(1), .ENABLE_IRQ_TIMER(1),
+		  .PROGADDR_IRQ(32'h0000_0010),
+		  .MASKED_IRQ(32'hFFFF_FFE0),    // irq[31:5] not used
+		  .LATCHED_IRQ(32'hFFFF_FFE7)    // irq[4:3] level-sensitive
 		  ) u_pico_cpu (
 				.clk             (clk),
 				.resetn          (resetn),
@@ -47,7 +67,7 @@ module cpu_picorv32_axi #(
 				.mem_axi_arvalid (pico_arvalid), .mem_axi_arready (pico_arready), .mem_axi_araddr  (pico_araddr), .mem_axi_arprot  (), 
 				.mem_axi_rvalid  (pico_rvalid),  .mem_axi_rready  (pico_rready),  .mem_axi_rdata   (pico_rdata),
 				.pcpi_valid (), .pcpi_insn (), .pcpi_rs1 (), .pcpi_rs2 (), .pcpi_wr(1'b0), .pcpi_rd(32'b0), .pcpi_wait(1'b0), .pcpi_ready(1'b0),
-				.irq(32'b0), .eoi(), .trace_valid(), .trace_data()
+				.irq(irq_i), .eoi(), .trace_valid(), .trace_data()
 				);
 
    // 2. Pack pins into PULP AXI4-Lite Structs
@@ -113,5 +133,44 @@ module cpu_picorv32_axi #(
 						  .mst_req_o       ( axi_req_o ),
 						  .mst_resp_i      ( axi_resp_i )
 						  );
+
+`ifndef SYNTHESIS
+   // =========================================================================
+   // SIMULATION CONSOLE (firmware tests)
+   //   write to 0x2000_0000: one character; a line is printed as "[FW] ..."
+   //   write to 0x2000_0004: exit code (0 = pass); sets sim_exit
+   // A testbench waits for sim_exit and reads sim_exit_code.
+   // =========================================================================
+   localparam logic [31:0] SimConsoleAddr = 32'h2000_0000;
+   localparam logic [31:0] SimExitAddr    = 32'h2000_0004;
+
+   logic	sim_exit = 1'b0;
+   logic [31:0] sim_exit_code = '0;
+   string	sim_line = "";
+   logic	trap_seen = 1'b0;
+
+   always @(posedge clk) begin
+      if (resetn && pico_wvalid && pico_wready) begin
+	 if (pico_awaddr == SimConsoleAddr) begin
+	    if (pico_wdata[7:0] == 8'h0A) begin
+	       $display("[FW] %s", sim_line);
+	       sim_line = "";
+	    end else if (pico_wdata[7:0] != 8'h0D) begin
+	       sim_line = $sformatf("%s%c", sim_line, pico_wdata[7:0]);
+	    end
+	 end
+	 else if (pico_awaddr == SimExitAddr) begin
+	    sim_exit      <= 1'b1;
+	    sim_exit_code <= pico_wdata;
+	    $display("[FW] exit code %0d at %0t", pico_wdata, $time);
+	 end
+      end
+      if (resetn && cpu_trap && !trap_seen) begin
+	 trap_seen <= 1'b1;
+	 $display("[CPU] TRAP at %0t, pc %h (PicoRV32 stopped)", $time,
+		  u_pico_cpu.picorv32_core.reg_pc);
+      end
+   end
+`endif
 
 endmodule

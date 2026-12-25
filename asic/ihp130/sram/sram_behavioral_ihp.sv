@@ -5,7 +5,9 @@
 // The filelist (sources_asic.f) selects this file instead of the behavioral
 // model, so the RTL stays unchanged.
 //
-// Inside: one IHP single-port SRAM macro, 1024 words x 64 bit = 8 KB.
+// Inside: one IHP single-port SRAM macro, chosen by MemDepth:
+//   1024 words x 64 bit =  8 KiB: RM_IHPSG13_1P_1024x64_c2_bm_bist
+//   2048 words x 64 bit = 16 KiB: RM_IHPSG13_1P_2048x64_c2_bm_bist (soc.sv)
 // The macro behaves like the behavioral model:
 //   - read data appears one cycle after the request (registered output)
 //   - A_DOUT only changes on a read and holds its value otherwise
@@ -32,9 +34,9 @@ module sram_behavioral #(
    output logic [DataWidth-1:0]   rdata_o
 );
 
-   // The macro below only exists in this size: stop elaboration otherwise
-   if (DataWidth != 64 || MemDepth != 1024) begin : gen_size_check
-      $error("sram_behavioral (IHP): only DataWidth=64, MemDepth=1024 supported");
+   // The macros below only exist in these sizes: stop elaboration otherwise
+   if (DataWidth != 64 || (MemDepth != 1024 && MemDepth != 2048)) begin : gen_size_check
+      $error("sram_behavioral (IHP): only DataWidth=64, MemDepth=1024 or 2048 supported");
    end
 
    // =========================================================================
@@ -59,29 +61,53 @@ module sram_behavioral #(
    end
 
    // =========================================================================
-   // IHP SRAM MACRO (1024 x 64)
+   // IHP SRAM MACRO (1024 x 64 or 2048 x 64)
    // =========================================================================
 
-   RM_IHPSG13_1P_1024x64_c2_bm_bist i_sram_macro (
-      .A_CLK       (clk_i),
-      .A_MEN       (req_i),           // memory enable: active for each access
-      .A_WEN       (req_i &  we_i),   // write
-      .A_REN       (req_i & ~we_i),   // read
-      .A_ADDR      (addr_i),
-      .A_DIN       (wdata_i),
-      .A_BM        (bit_mask),
-      .A_DLY       (1'b1),            // must be tied to 1 (IHP datasheet)
-      .A_DOUT      (rdata_o),
+   if (MemDepth == 2048) begin : gen_2048x64
+      RM_IHPSG13_1P_2048x64_c2_bm_bist i_sram_macro (
+         .A_CLK       (clk_i),
+         .A_MEN       (req_i),           // memory enable: active for each access
+         .A_WEN       (req_i &  we_i),   // write
+         .A_REN       (req_i & ~we_i),   // read
+         .A_ADDR      (addr_i),
+         .A_DIN       (wdata_i),
+         .A_BM        (bit_mask),
+         .A_DLY       (1'b1),            // must be tied to 1 (IHP datasheet)
+         .A_DOUT      (rdata_o),
 
-      // Built-in self-test port: unused, tied off
-      .A_BIST_CLK  (1'b0),
-      .A_BIST_EN   (1'b0),
-      .A_BIST_MEN  (1'b0),
-      .A_BIST_WEN  (1'b0),
-      .A_BIST_REN  (1'b0),
-      .A_BIST_ADDR ('0),
-      .A_BIST_DIN  ('0),
-      .A_BIST_BM   ('0)
-   );
+         // Built-in self-test port: unused, tied off
+         .A_BIST_CLK  (1'b0),
+         .A_BIST_EN   (1'b0),
+         .A_BIST_MEN  (1'b0),
+         .A_BIST_WEN  (1'b0),
+         .A_BIST_REN  (1'b0),
+         .A_BIST_ADDR ('0),
+         .A_BIST_DIN  ('0),
+         .A_BIST_BM   ('0)
+      );
+   end else begin : gen_1024x64
+      RM_IHPSG13_1P_1024x64_c2_bm_bist i_sram_macro (
+         .A_CLK       (clk_i),
+         .A_MEN       (req_i),           // memory enable: active for each access
+         .A_WEN       (req_i &  we_i),   // write
+         .A_REN       (req_i & ~we_i),   // read
+         .A_ADDR      (addr_i),
+         .A_DIN       (wdata_i),
+         .A_BM        (bit_mask),
+         .A_DLY       (1'b1),            // must be tied to 1 (IHP datasheet)
+         .A_DOUT      (rdata_o),
+
+         // Built-in self-test port: unused, tied off
+         .A_BIST_CLK  (1'b0),
+         .A_BIST_EN   (1'b0),
+         .A_BIST_MEN  (1'b0),
+         .A_BIST_WEN  (1'b0),
+         .A_BIST_REN  (1'b0),
+         .A_BIST_ADDR ('0),
+         .A_BIST_DIN  ('0),
+         .A_BIST_BM   ('0)
+      );
+   end
 
 endmodule

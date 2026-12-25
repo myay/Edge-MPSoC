@@ -7,6 +7,9 @@
 //    Includes an internal Dummy Data Generator for simulation validation.
 //    Status register REG_WDMA_STATUS: busy for the whole transfer and a
 //    done flag that stays set until software clears it (write 1).
+//    Interrupt irq_o = REG_WDMA_STATUS.done && REG_IRQ_EN.done (0x14).
+//    CPU writes to registers at addresses with bit 2 set (upper half of
+//    the 64-bit bus) are taken from the upper half.
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -34,7 +37,12 @@ module data_sampler #(
 			 // DATA MASTER PATH (to Interconnect/RAM)
 			 // =========================================================================
 			 output	     axi_data_req_t mst_req_o,
-			 input	     axi_data_resp_t mst_resp_i
+			 input	     axi_data_resp_t mst_resp_i,
+
+			 // =========================================================================
+			 // INTERRUPT (to PicoRV32 irq[4]): transfer done and enabled
+			 // =========================================================================
+			 output	     logic irq_o
 			 );
 
    // =========================================================================
@@ -301,7 +309,11 @@ module data_sampler #(
    axi_to_axi_lite #(
 		     .AxiAddrWidth    ( 32               ),
 		     .AxiDataWidth    ( 64               ),
-		     .AxiIdWidth      ( 4                ),
+		     .AxiIdWidth      ( TB_ID_W_MST      ),
+		     // ID width behind the crossbar (axi_typedefs.svh): the upper bits hold
+		     // the index of the requesting port, which routes the response
+		     // back. With fewer bits, every response went to port 0 (BFM):
+		     // CPU and SPI register accesses never completed.
 		     .AxiUserWidth    ( 1                ),
 		     .AxiMaxWriteTxns ( 2                ),
 		     .AxiMaxReadTxns  ( 2                ),
@@ -333,8 +345,13 @@ module data_sampler #(
 
    assign s_axil_wvalid      = axil_req.w_valid;
    assign axil_resp.w_ready  = s_axil_wready;
-   assign s_axil_wdata       = axil_req.w.data[31:0];
-   assign s_axil_wstrb       = axil_req.w.strb[3:0];
+   // 32-bit register data from the 64-bit bus: the CPU (PicoRV32) puts a
+   // word at an address with bit 2 set (0x04, 0x0C, ...) into the upper half
+   // (strobes 7:4), the BFM always into the lower half (strobes 3:0). Take
+   // the half whose strobes are set (erratum E3 for CPU writes).
+   assign s_axil_wdata       = (axil_req.w.strb[3:0] != 4'h0) ? axil_req.w.data[31:0]
+                                                             : axil_req.w.data[63:32];
+   assign s_axil_wstrb       = axil_req.w.strb[3:0] | axil_req.w.strb[7:4];
 
    assign axil_resp.b_valid  = s_axil_bvalid;
    assign s_axil_bready      = axil_req.b_ready;
@@ -477,6 +494,11 @@ module data_sampler #(
       // 3. Error Register: Error Code
       regs_hwif_in.REG_WDMA_ERR.error.next    = wdma_error_q;
    end
+
+   // interrupt: high while the transfer is done and the interrupt is
+   // enabled; cleared when software clears REG_WDMA_STATUS.done (write 1)
+   assign irq_o = regs_hwif_out.REG_WDMA_STATUS.done.value &&
+                  regs_hwif_out.REG_IRQ_EN.done.value;
 
 `ifndef SYNTHESIS
    // =========================================================================

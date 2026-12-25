@@ -1,8 +1,8 @@
 MEMORY
 {
-	EXEC_RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
+	EXEC_RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 16K
 	/* Data RAM is still available for other uses, like DMA buffers */
-	DATA_RAM (rw)  : ORIGIN = 0x10000000, LENGTH = 64K
+	DATA_RAM (rw)  : ORIGIN = 0x10000000, LENGTH = 16K
 }
 
 /* Define a minimum stack size (e.g., 4 kB) */

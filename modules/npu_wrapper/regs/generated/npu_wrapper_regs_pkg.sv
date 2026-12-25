@@ -4,8 +4,8 @@
 package npu_wrapper_regs_pkg;
 
     localparam NPU_WRAPPER_REGS_DATA_WIDTH = 32;
-    localparam NPU_WRAPPER_REGS_MIN_ADDR_WIDTH = 5;
-    localparam NPU_WRAPPER_REGS_SIZE = 'h20;
+    localparam NPU_WRAPPER_REGS_MIN_ADDR_WIDTH = 6;
+    localparam NPU_WRAPPER_REGS_SIZE = 'h24;
 
     typedef struct {
         logic next;
@@ -111,11 +111,29 @@ package npu_wrapper_regs_pkg;
     } npu_wrapper_regs__REG_WDMA_CTRL__out_t;
 
     typedef struct {
+        logic value;
+    } npu_wrapper_regs__REG_WDMA_STATUS__done__out_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_WDMA_STATUS__done__out_t done;
+    } npu_wrapper_regs__REG_WDMA_STATUS__out_t;
+
+    typedef struct {
+        logic value;
+    } npu_wrapper_regs__REG_IRQ_EN__done__out_t;
+
+    typedef struct {
+        npu_wrapper_regs__REG_IRQ_EN__done__out_t done;
+    } npu_wrapper_regs__REG_IRQ_EN__out_t;
+
+    typedef struct {
         npu_wrapper_regs__REG_RDMA_ADDR__out_t REG_RDMA_ADDR;
         npu_wrapper_regs__REG_RDMA_LEN__out_t REG_RDMA_LEN;
         npu_wrapper_regs__REG_RDMA_CTRL__out_t REG_RDMA_CTRL;
         npu_wrapper_regs__REG_WDMA_ADDR__out_t REG_WDMA_ADDR;
         npu_wrapper_regs__REG_WDMA_LEN__out_t REG_WDMA_LEN;
         npu_wrapper_regs__REG_WDMA_CTRL__out_t REG_WDMA_CTRL;
+        npu_wrapper_regs__REG_WDMA_STATUS__out_t REG_WDMA_STATUS;
+        npu_wrapper_regs__REG_IRQ_EN__out_t REG_IRQ_EN;
     } npu_wrapper_regs__out_t;
 endpackage

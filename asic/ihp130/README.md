@@ -296,8 +296,8 @@ Every array in the RTL (`reg [W-1:0] mem [D-1:0]`) becomes a memory. Synthesis b
 
 | Memory | Depth × width | Bits | Ports (per cycle) | Implementation |
 |---|---|---|---|---|
-| Executable SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
-| Data SRAM (sram node) | 1024 × 64 | 65,536 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` |
+| Executable SRAM (sram node) | 2048 × 64 | 131,072 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_2048x64_c2_bm_bist` |
+| Data SRAM (sram node) | 2048 × 64 | 131,072 | 1 (read or write), byte enables | macro `RM_IHPSG13_1P_2048x64_c2_bm_bist` |
 | NPU write DMA FIFO, data (`out_fifo_wdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
 | NPU read DMA FIFO, data (`out_fifo_tdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
 | Data sampler write DMA FIFO, data (`out_fifo_wdata`) | 64 × 64 | 4,096 | 1 read + 1 write | macro, 2× `RM_IHPSG13_2P_64x32_c2` |
@@ -349,9 +349,11 @@ It prints the number of data beats, the maximum FIFO fill and `PASS` or `FAIL` (
 
 ### Main SRAMs
 
-The SoC has two memories (executable and data SRAM), each 1024 words × 64 bit = 8 KB. In simulation and on the FPGA they use the behavioral model `modules/sram_node/sram_behavioral.sv`. In an ASIC this model would turn into about 65,000 flip-flops per memory, so a pre-built SRAM macro is used instead.
+The SoC has two memories (executable and data SRAM), each 2048 words × 64 bit = 16 KiB (`ExecMemDepth`, `DataMemDepth` in `soc.sv`; until the FreeRTOS port they had 1024 words = 8 KiB). In simulation and on the FPGA they use the behavioral model `modules/sram_node/sram_behavioral.sv`. In an ASIC this model would turn into about 65,000 flip-flops per memory, so a pre-built SRAM macro is used instead.
 
-`sources_asic.f` lists `sram/sram_behavioral_ihp.sv` instead of the behavioral model: same module name, parameters and ports, but inside it instantiates the IHP macro `RM_IHPSG13_1P_1024x64_c2_bm_bist` (about 0.26 mm² each). The RTL itself is unchanged; the filelist selects the implementation.
+`sources_asic.f` lists `sram/sram_behavioral_ihp.sv` instead of the behavioral model: same module name, parameters and ports, but inside it instantiates an IHP macro chosen by `MemDepth`: `RM_IHPSG13_1P_2048x64_c2_bm_bist` for 2048 words (784 × 627 um, about 0.49 mm² each) or `RM_IHPSG13_1P_1024x64_c2_bm_bist` for 1024 words (784 × 336 um, about 0.26 mm²). Other sizes stop the elaboration. The RTL itself is unchanged; the filelist selects the implementation. The flow scripts (synthesis, setup, power grid, STA, LVS) list both macros.
+
+> **Note:** the results in this README (timing, area, power, DRC/LVS) were made with the 1024 × 64 macros. The flow has not been run again with the 2048 × 64 macros: they are about 290 um higher, which takes core area from the standard cells at the top of the core.
 
 | Behavioral model | IHP macro (in the wrapper) |
 |------------------|----------------------------|
@@ -361,9 +363,9 @@ The SoC has two memories (executable and data SRAM), each 1024 words × 64 bit =
 | `rvalid_o` flop | kept in the wrapper |
 | – | `A_DLY` tied to 1 (IHP datasheet), BIST port tied to 0 |
 
-The wrapper was checked against the behavioral model in simulation (Verilator, IHP macro model from `libs.ref/sg13g2_sram/verilog`, random reads/writes with byte enables): no mismatches.
+The wrapper was checked against the behavioral model in simulation (Verilator, IHP macro model from `libs.ref/sg13g2_sram/verilog`, random reads/writes with byte enables): no mismatches, for the 1024 × 64 and the 2048 × 64 macro.
 
-In Yosys, the macro is loaded from its liberty file as a blackbox (`read_liberty -lib`) before reading the RTL. Check in `03_mapped_stat.rpt`: `RM_IHPSG13_1P_1024x64_c2_bm_bist` appears with 2 instances.
+In Yosys, the macro is loaded from its liberty file as a blackbox (`read_liberty -lib`) before reading the RTL. Check in `03_mapped_stat.rpt`: `RM_IHPSG13_1P_2048x64_c2_bm_bist` appears with 2 instances.
 
 Since an ASIC SRAM cannot be preloaded (`InitFile` is ignored), the firmware is loaded via SPI.
 

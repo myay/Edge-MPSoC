@@ -22,8 +22,15 @@ module soc_tb;
    initial begin
       $dumpfile("dump.fst");
       $dumpvars(0, soc_tb); // Make sure this matches your TB module name
-      rst_n = 0;
-      #50 rst_n = 1;
+      // Reset: start at 1 and fall after 1 ns. The flip-flops with an
+      // asynchronous reset (always @(posedge clk or negedge rstn)) are only
+      // reset on a falling edge of rstn in simulation. Without it, the SPI
+      // clock-crossing FIFO (clocked by spi_sclk, which does not toggle here)
+      // is never reset, looks non-empty, and the SPI bridge writes garbage
+      // into the Exec SRAM. (Real flip-flops reset on the level.)
+      rst_n = 1;
+      #1 rst_n = 0;
+      #49 rst_n = 1;
 
       // --- Write Phase ---
       //$display(">>>[TB] Starting AXI Write SRAM exec");
