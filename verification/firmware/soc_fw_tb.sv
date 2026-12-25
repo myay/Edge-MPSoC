@@ -37,6 +37,7 @@ module soc_fw_tb;
 	      );
 
    string   fw;
+   int      fd;
    longint  max_cycles = 20_000_000;
    longint  cycles = 0;
 
@@ -56,6 +57,12 @@ module soc_fw_tb;
 	 $display(">>>[FW_TB] FAIL: no program, use +FIRMWARE=<file.hex>");
 	 $finish;
       end
+      fd = $fopen(fw, "r");
+      if (fd == 0) begin
+	 $display(">>>[FW_TB] FAIL: program %s not found (a relative path starts in the simulation folder)", fw);
+	 $finish;
+      end
+      $fclose(fd);
       void'($value$plusargs("MAX_CYCLES=%d", max_cycles));
 
       // Reset: start at 1 and fall after 1 ns. The flip-flops with an

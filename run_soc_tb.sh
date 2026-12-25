@@ -39,6 +39,9 @@ for a in "$@"; do
         # code coverage (blocks, branches, toggles) of the own RTL only, see
         # verification/uvm/code_coverage.vlt; report: scripts/code_cov_report.py
         cov)   vflags+=(--coverage-line --coverage-toggle verification/uvm/code_coverage.vlt) ;;
+        # the simulation runs in obj_dir_<mode>/: make a relative program path absolute
+        +FIRMWARE=/*) plusargs+=("$a") ;;
+        +FIRMWARE=*)  plusargs+=("+FIRMWARE=${PWD}/${a#+FIRMWARE=}") ;;
         +*)    plusargs+=("$a") ;;
     esac
 done
