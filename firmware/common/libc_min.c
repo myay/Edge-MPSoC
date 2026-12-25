@@ -1,6 +1,7 @@
 // The few C library functions that GCC and FreeRTOS call (no newlib)
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>   // common/libc/string.h: the prototypes
 
 void *memset(void *dst, int c, size_t n)
 {

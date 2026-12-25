@@ -27,7 +27,7 @@ RTOS    := ../deps/FreeRTOS-Kernel
 
 ARCH    := -march=rv32i -mabi=ilp32
 CFLAGS  := $(ARCH) -Os -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
-           -Wall -Wextra -Wno-unused-parameter -I$(COMMON)
+           -Wall -Wextra -Wno-unused-parameter -I$(COMMON) -I$(COMMON)/libc
 LDFLAGS  = $(ARCH) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,-T,$(BUILD)/link.ld \
            -Wl,-Map,$@.map
 LIBS    := -lgcc
