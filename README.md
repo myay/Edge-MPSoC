@@ -88,6 +88,20 @@ A job: program and start both DMAs, poll `REG_WDMA_STATUS` until `done` = 1
 `0x6` to both to clear `done` and `error`. Start a DMA again only when its
 `busy` = 0.
 
+### Data sampler registers (base `0x4001_0000`, `data_sampler_wrapper_regs.rdl`)
+
+| Offset | Register | Access | Description |
+| --- | --- | --- | --- |
+| `0x00` | `REG_WDMA_ADDR` | RW | destination address of the samples (8-byte aligned) |
+| `0x04` | `REG_WDMA_LEN` | RW | transfer length in bytes (at least 8) |
+| `0x08` | `REG_WDMA_CTRL` | W | write 1: launch the transfer |
+| `0x0C` | `REG_WDMA_STATUS` | R / W1C | bit 0 `busy`: a launched transfer has not finished; bit 1 `done` (W1C): the samples are in memory (all write responses received), also cleared by the next launch |
+| `0x10` | `REG_WDMA_ERR` | R | error code of the last transfer (0: none, 6/7: write SLVERR/DECERR), cleared by the next launch |
+
+A transfer: launch, poll `REG_WDMA_STATUS` until `done` = 1, read
+`REG_WDMA_ERR`, then write `0x2` to clear `done`. Launch again only when
+`busy` = 0.
+
 ---
 
 ## Firmware Compilation

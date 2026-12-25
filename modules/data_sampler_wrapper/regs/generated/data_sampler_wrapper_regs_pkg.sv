@@ -12,7 +12,8 @@ package data_sampler_wrapper_regs_pkg;
     } data_sampler_wrapper_regs__REG_WDMA_STATUS__busy__in_t;
 
     typedef struct {
-        logic next;
+        logic hwclr;
+        logic hwset;
     } data_sampler_wrapper_regs__REG_WDMA_STATUS__done__in_t;
 
     typedef struct {

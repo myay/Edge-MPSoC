@@ -5,6 +5,8 @@
 //    Converts configuration AXI to AXI-Lite, implements register file,
 //    and uses a descriptor skid-buffer to drive the Write DMA (WDMA).
 //    Includes an internal Dummy Data Generator for simulation validation.
+//    Status register REG_WDMA_STATUS: busy for the whole transfer and a
+//    done flag that stays set until software clears it (write 1).
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -435,17 +437,45 @@ module data_sampler #(
    end 
 
    // =========================================================================
+   // TRANSFER STATUS
+   //   busy : a launched transfer has not finished yet. A counter holds the
+   //          number of descriptors that were queued (same condition as the
+   //          skid buffer) and whose status has not come back yet.
+   //   done : set by the WDMA status, which the DMA sends after the last
+   //          write response: the samples are in memory. Cleared by
+   //          software (write 1) or by the next launch.
+   // =========================================================================
+   logic       wdma_queue;
+   logic [1:0] wdma_pending_q;
+
+   assign wdma_queue = wdma_valid && !desc_valid_q;
+
+   always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+         wdma_pending_q <= '0;
+      end
+      else begin
+         case ({wdma_queue, debug_wdma_status_valid})
+           2'b10:   wdma_pending_q <= wdma_pending_q + 2'd1;
+           2'b01:   wdma_pending_q <= wdma_pending_q - 2'd1;
+           default: ;
+         endcase
+      end
+   end
+
+   // =========================================================================
    // HARDWARE TO REGISTER MAPPING (hwif_in)
    // =========================================================================
    always_comb begin
       // 1. Status Register: Busy Flag
-      regs_hwif_in.REG_WDMA_STATUS.busy.next = desc_valid_q;
+      regs_hwif_in.REG_WDMA_STATUS.busy.next  = (wdma_pending_q != 2'd0);
 
-      // 2. Status Register: Transfer Complete Flag
-      regs_hwif_in.REG_WDMA_STATUS.done.next = debug_wdma_status_valid;
+      // 2. Status Register: Transfer Complete Flag (set / clear)
+      regs_hwif_in.REG_WDMA_STATUS.done.hwset = debug_wdma_status_valid;
+      regs_hwif_in.REG_WDMA_STATUS.done.hwclr = wdma_queue;
 
       // 3. Error Register: Error Code
-      regs_hwif_in.REG_WDMA_ERR.error.next   = wdma_error_q;
+      regs_hwif_in.REG_WDMA_ERR.error.next    = wdma_error_q;
    end
 
 `ifndef SYNTHESIS

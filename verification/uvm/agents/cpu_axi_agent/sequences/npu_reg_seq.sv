@@ -1,15 +1,12 @@
 // ============================================================================
 // Sequence: npu_reg_seq
 // Base class of the NPU sequences: register map of the NPU wrapper
-// (npu_wrapper_regs.rdl) and the register accesses that firmware would do:
-//   write()      one 64-bit write through the CPU BFM
-//   read()       one 64-bit read through the CPU BFM
+// (npu_wrapper_regs.rdl) and the register accesses that firmware would do
+// (write() and read() from cpu_reg_seq):
 //   status()     read REG_RDMA_STATUS or REG_WDMA_STATUS
 //   wait_done()  poll REG_WDMA_STATUS until done = 1 (or timeout)
-// The register blocks of the SoC use data[31:0] for every address and
-// return the register in both halves of a read (erratum E3 in the TRM).
 // ============================================================================
-class npu_reg_seq extends uvm_sequence #(axi_transaction);
+class npu_reg_seq extends cpu_reg_seq;
    `uvm_object_utils(npu_reg_seq)
 
    localparam bit [31:0] NPU_BASE   = 32'h4000_0000;
@@ -40,26 +37,6 @@ class npu_reg_seq extends uvm_sequence #(axi_transaction);
    function new(string name = "npu_reg_seq");
       super.new(name);
    endfunction
-
-   // one 64-bit write through the CPU BFM
-   task write(logic [31:0] addr, logic [63:0] data);
-      axi_transaction req = axi_transaction::type_id::create("req");
-      start_item(req);
-      req.cmd  = AXI_WRITE;
-      req.addr = addr;
-      req.data = data;
-      finish_item(req);
-   endtask
-
-   // one 64-bit read through the CPU BFM (the driver fills in req.data)
-   task read(logic [31:0] addr, output logic [63:0] data);
-      axi_transaction req = axi_transaction::type_id::create("req");
-      start_item(req);
-      req.cmd  = AXI_READ;
-      req.addr = addr;
-      finish_item(req);
-      data = req.data;
-   endtask
 
    // a status register (RDMA_STATUS or WDMA_STATUS, 32 bits)
    task status(logic [31:0] addr, output logic [31:0] st);
