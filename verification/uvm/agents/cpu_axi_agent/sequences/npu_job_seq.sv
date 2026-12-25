@@ -3,8 +3,8 @@
 // Runs one NPU job through the CPU AXI agent, as firmware would:
 //   1. write the input data into the data SRAM
 //   2. program the read DMA and the write DMA (6 register writes)
-//   3. poll REG_STATUS until done = 1, check that the job finished without
-//      error, then clear done (write 1)
+//   3. poll REG_WDMA_STATUS until done = 1, check that both DMAs finished
+//      without error, then clear done in both status registers (write 1)
 // The workload is randomized here unless the test sets 'wl' before start().
 // Cross-check: when the status register reports done, npu_observer must
 // have seen all DMA beats of the job already (global event "npu_job_done").
@@ -21,7 +21,7 @@ class npu_job_seq extends npu_reg_seq;
 
    virtual task body();
       uvm_event    done_ev = uvm_event_pool::get_global("npu_job_done");
-      logic [31:0] st;
+      logic [31:0] st, rd_st;
       bit	   ok;
 
       if (wl == null) begin
@@ -36,9 +36,11 @@ class npu_job_seq extends npu_reg_seq;
         write(wl.src_addr + 8*i, wl.data[i]);
 
       // the previous job must be finished before a new one starts
-      status(st);
-      if (st[ST_BUSY] !== 1'b0)
-        `uvm_error(get_type_name(), {get_name(), ": NPU busy before the start: ", status2string(st)})
+      status(RDMA_STATUS, rd_st);
+      status(WDMA_STATUS, st);
+      if (rd_st[ST_BUSY] !== 1'b0 || st[ST_BUSY] !== 1'b0)
+        `uvm_error(get_type_name(), {get_name(), ": NPU busy before the start: RDMA ",
+                                     status2string(rd_st), ", WDMA ", status2string(st)})
 
       // clear the event before the job can complete (for the cross-check)
       done_ev.reset();
@@ -51,7 +53,7 @@ class npu_job_seq extends npu_reg_seq;
       write(WDMA_LEN,  wl.len);
       write(WDMA_CTRL, 1);
 
-      // 3. wait for done in the status register
+      // 3. wait for done in REG_WDMA_STATUS
       wait_done(st, ok);
       if (!ok) begin
          `uvm_error(get_type_name(), $sformatf("%s: job did not complete within %0t (%s): %s",
@@ -61,10 +63,16 @@ class npu_job_seq extends npu_reg_seq;
       if (!done_ev.is_on())
         `uvm_error(get_type_name(), $sformatf("%s: status done, but the observer has not seen all DMA beats yet: %s",
                                               get_name(), wl.convert2string()))
-      if (st[ST_BUSY] !== 1'b0 || st[ST_ERROR] !== 1'b0 || st[15:8] !== 8'h00)
-        `uvm_error(get_type_name(), {get_name(), ": unexpected status after the job: ", status2string(st)})
+      // both DMAs: busy = 0, done = 1, error = 0, err_code = 0 (8'h02);
+      // the RDMA finishes before the WDMA, so its done must be set already
+      status(RDMA_STATUS, rd_st);
+      if (rd_st[7:0] !== 8'h02)
+        `uvm_error(get_type_name(), {get_name(), ": unexpected RDMA status after the job: ", status2string(rd_st)})
+      if (st[7:0] !== 8'h02)
+        `uvm_error(get_type_name(), {get_name(), ": unexpected WDMA status after the job: ", status2string(st)})
 
       // clear done for the next job (write 1 to clear)
-      write(STATUS, 1 << ST_DONE);
+      write(RDMA_STATUS, 1 << ST_DONE);
+      write(WDMA_STATUS, 1 << ST_DONE);
    endtask
 endclass

@@ -231,7 +231,8 @@ module npu_wrapper_regs (
         logic REG_WDMA_ADDR;
         logic REG_WDMA_LEN;
         logic REG_WDMA_CTRL;
-        logic REG_STATUS;
+        logic REG_RDMA_STATUS;
+        logic REG_WDMA_STATUS;
     } decoded_reg_strb_t;
     decoded_reg_strb_t decoded_reg_strb;
     logic decoded_err;
@@ -252,7 +253,8 @@ module npu_wrapper_regs (
         decoded_reg_strb.REG_WDMA_ADDR = cpuif_req_masked & (cpuif_addr == 5'hc);
         decoded_reg_strb.REG_WDMA_LEN = cpuif_req_masked & (cpuif_addr == 5'h10);
         decoded_reg_strb.REG_WDMA_CTRL = cpuif_req_masked & (cpuif_addr == 5'h14) & cpuif_req_is_wr;
-        decoded_reg_strb.REG_STATUS = cpuif_req_masked & (cpuif_addr == 5'h18);
+        decoded_reg_strb.REG_RDMA_STATUS = cpuif_req_masked & (cpuif_addr == 5'h18);
+        decoded_reg_strb.REG_WDMA_STATUS = cpuif_req_masked & (cpuif_addr == 5'h1c);
         decoded_err = '0;
     end
 
@@ -315,12 +317,22 @@ module npu_wrapper_regs (
             struct {
                 logic [3:0] next;
                 logic load_next;
-            } rdma_err;
+            } err_code;
+        } REG_RDMA_STATUS;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } done;
+            struct {
+                logic next;
+                logic load_next;
+            } error;
             struct {
                 logic [3:0] next;
                 logic load_next;
-            } wdma_err;
-        } REG_STATUS;
+            } err_code;
+        } REG_WDMA_STATUS;
     } field_combo_t;
     field_combo_t field_combo;
 
@@ -364,11 +376,19 @@ module npu_wrapper_regs (
             } error;
             struct {
                 logic [3:0] value;
-            } rdma_err;
+            } err_code;
+        } REG_RDMA_STATUS;
+        struct {
+            struct {
+                logic value;
+            } done;
+            struct {
+                logic value;
+            } error;
             struct {
                 logic [3:0] value;
-            } wdma_err;
-        } REG_STATUS;
+            } err_code;
+        } REG_WDMA_STATUS;
     } field_storage_t;
     field_storage_t field_storage;
 
@@ -500,100 +520,153 @@ module npu_wrapper_regs (
         end
     end
     assign hwif_out.REG_WDMA_CTRL.valid.value = field_storage.REG_WDMA_CTRL.valid.value;
-    // Field: npu_wrapper_regs.REG_STATUS.done
+    // Field: npu_wrapper_regs.REG_RDMA_STATUS.done
     always_comb begin
         automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.REG_STATUS.done.value;
+        next_c = field_storage.REG_RDMA_STATUS.done.value;
         load_next_c = '0;
-        if(decoded_reg_strb.REG_STATUS && decoded_req_is_wr) begin // SW write 1 clear
-            next_c = field_storage.REG_STATUS.done.value & ~(decoded_wr_data[1:1] & decoded_wr_biten[1:1]);
+        if(decoded_reg_strb.REG_RDMA_STATUS && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_RDMA_STATUS.done.value & ~(decoded_wr_data[1:1] & decoded_wr_biten[1:1]);
             load_next_c = '1;
-        end else if(hwif_in.REG_STATUS.done.hwset) begin // HW Set
+        end else if(hwif_in.REG_RDMA_STATUS.done.hwset) begin // HW Set
             next_c = '1;
             load_next_c = '1;
-        end else if(hwif_in.REG_STATUS.done.hwclr) begin // HW Clear
+        end else if(hwif_in.REG_RDMA_STATUS.done.hwclr) begin // HW Clear
             next_c = '0;
             load_next_c = '1;
         end
-        field_combo.REG_STATUS.done.next = next_c;
-        field_combo.REG_STATUS.done.load_next = load_next_c;
+        field_combo.REG_RDMA_STATUS.done.next = next_c;
+        field_combo.REG_RDMA_STATUS.done.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
         if(rst) begin
-            field_storage.REG_STATUS.done.value <= 1'h0;
+            field_storage.REG_RDMA_STATUS.done.value <= 1'h0;
         end else begin
-            if(field_combo.REG_STATUS.done.load_next) begin
-                field_storage.REG_STATUS.done.value <= field_combo.REG_STATUS.done.next;
+            if(field_combo.REG_RDMA_STATUS.done.load_next) begin
+                field_storage.REG_RDMA_STATUS.done.value <= field_combo.REG_RDMA_STATUS.done.next;
             end
         end
     end
-    // Field: npu_wrapper_regs.REG_STATUS.error
+    // Field: npu_wrapper_regs.REG_RDMA_STATUS.error
     always_comb begin
         automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.REG_STATUS.error.value;
+        next_c = field_storage.REG_RDMA_STATUS.error.value;
         load_next_c = '0;
-        if(decoded_reg_strb.REG_STATUS && decoded_req_is_wr) begin // SW write 1 clear
-            next_c = field_storage.REG_STATUS.error.value & ~(decoded_wr_data[2:2] & decoded_wr_biten[2:2]);
+        if(decoded_reg_strb.REG_RDMA_STATUS && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_RDMA_STATUS.error.value & ~(decoded_wr_data[2:2] & decoded_wr_biten[2:2]);
             load_next_c = '1;
-        end else if(hwif_in.REG_STATUS.error.hwset) begin // HW Set
+        end else if(hwif_in.REG_RDMA_STATUS.error.hwset) begin // HW Set
             next_c = '1;
             load_next_c = '1;
         end
-        field_combo.REG_STATUS.error.next = next_c;
-        field_combo.REG_STATUS.error.load_next = load_next_c;
+        field_combo.REG_RDMA_STATUS.error.next = next_c;
+        field_combo.REG_RDMA_STATUS.error.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
         if(rst) begin
-            field_storage.REG_STATUS.error.value <= 1'h0;
+            field_storage.REG_RDMA_STATUS.error.value <= 1'h0;
         end else begin
-            if(field_combo.REG_STATUS.error.load_next) begin
-                field_storage.REG_STATUS.error.value <= field_combo.REG_STATUS.error.next;
+            if(field_combo.REG_RDMA_STATUS.error.load_next) begin
+                field_storage.REG_RDMA_STATUS.error.value <= field_combo.REG_RDMA_STATUS.error.next;
             end
         end
     end
-    // Field: npu_wrapper_regs.REG_STATUS.rdma_err
+    // Field: npu_wrapper_regs.REG_RDMA_STATUS.err_code
     always_comb begin
         automatic logic [3:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.REG_STATUS.rdma_err.value;
+        next_c = field_storage.REG_RDMA_STATUS.err_code.value;
         load_next_c = '0;
-        if(hwif_in.REG_STATUS.rdma_err.we) begin // HW Write - we
-            next_c = hwif_in.REG_STATUS.rdma_err.next;
+        if(hwif_in.REG_RDMA_STATUS.err_code.we) begin // HW Write - we
+            next_c = hwif_in.REG_RDMA_STATUS.err_code.next;
             load_next_c = '1;
         end
-        field_combo.REG_STATUS.rdma_err.next = next_c;
-        field_combo.REG_STATUS.rdma_err.load_next = load_next_c;
+        field_combo.REG_RDMA_STATUS.err_code.next = next_c;
+        field_combo.REG_RDMA_STATUS.err_code.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
         if(rst) begin
-            field_storage.REG_STATUS.rdma_err.value <= 4'h0;
+            field_storage.REG_RDMA_STATUS.err_code.value <= 4'h0;
         end else begin
-            if(field_combo.REG_STATUS.rdma_err.load_next) begin
-                field_storage.REG_STATUS.rdma_err.value <= field_combo.REG_STATUS.rdma_err.next;
+            if(field_combo.REG_RDMA_STATUS.err_code.load_next) begin
+                field_storage.REG_RDMA_STATUS.err_code.value <= field_combo.REG_RDMA_STATUS.err_code.next;
             end
         end
     end
-    // Field: npu_wrapper_regs.REG_STATUS.wdma_err
+    // Field: npu_wrapper_regs.REG_WDMA_STATUS.done
     always_comb begin
-        automatic logic [3:0] next_c;
+        automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.REG_STATUS.wdma_err.value;
+        next_c = field_storage.REG_WDMA_STATUS.done.value;
         load_next_c = '0;
-        if(hwif_in.REG_STATUS.wdma_err.we) begin // HW Write - we
-            next_c = hwif_in.REG_STATUS.wdma_err.next;
+        if(decoded_reg_strb.REG_WDMA_STATUS && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_WDMA_STATUS.done.value & ~(decoded_wr_data[1:1] & decoded_wr_biten[1:1]);
+            load_next_c = '1;
+        end else if(hwif_in.REG_WDMA_STATUS.done.hwset) begin // HW Set
+            next_c = '1;
+            load_next_c = '1;
+        end else if(hwif_in.REG_WDMA_STATUS.done.hwclr) begin // HW Clear
+            next_c = '0;
             load_next_c = '1;
         end
-        field_combo.REG_STATUS.wdma_err.next = next_c;
-        field_combo.REG_STATUS.wdma_err.load_next = load_next_c;
+        field_combo.REG_WDMA_STATUS.done.next = next_c;
+        field_combo.REG_WDMA_STATUS.done.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
         if(rst) begin
-            field_storage.REG_STATUS.wdma_err.value <= 4'h0;
+            field_storage.REG_WDMA_STATUS.done.value <= 1'h0;
         end else begin
-            if(field_combo.REG_STATUS.wdma_err.load_next) begin
-                field_storage.REG_STATUS.wdma_err.value <= field_combo.REG_STATUS.wdma_err.next;
+            if(field_combo.REG_WDMA_STATUS.done.load_next) begin
+                field_storage.REG_WDMA_STATUS.done.value <= field_combo.REG_WDMA_STATUS.done.next;
+            end
+        end
+    end
+    // Field: npu_wrapper_regs.REG_WDMA_STATUS.error
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_WDMA_STATUS.error.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_WDMA_STATUS && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_WDMA_STATUS.error.value & ~(decoded_wr_data[2:2] & decoded_wr_biten[2:2]);
+            load_next_c = '1;
+        end else if(hwif_in.REG_WDMA_STATUS.error.hwset) begin // HW Set
+            next_c = '1;
+            load_next_c = '1;
+        end
+        field_combo.REG_WDMA_STATUS.error.next = next_c;
+        field_combo.REG_WDMA_STATUS.error.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_WDMA_STATUS.error.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_WDMA_STATUS.error.load_next) begin
+                field_storage.REG_WDMA_STATUS.error.value <= field_combo.REG_WDMA_STATUS.error.next;
+            end
+        end
+    end
+    // Field: npu_wrapper_regs.REG_WDMA_STATUS.err_code
+    always_comb begin
+        automatic logic [3:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_WDMA_STATUS.err_code.value;
+        load_next_c = '0;
+        if(hwif_in.REG_WDMA_STATUS.err_code.we) begin // HW Write - we
+            next_c = hwif_in.REG_WDMA_STATUS.err_code.next;
+            load_next_c = '1;
+        end
+        field_combo.REG_WDMA_STATUS.err_code.next = next_c;
+        field_combo.REG_WDMA_STATUS.err_code.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_WDMA_STATUS.err_code.value <= 4'h0;
+        end else begin
+            if(field_combo.REG_WDMA_STATUS.err_code.load_next) begin
+                field_storage.REG_WDMA_STATUS.err_code.value <= field_combo.REG_WDMA_STATUS.err_code.next;
             end
         end
     end
@@ -631,11 +704,16 @@ module npu_wrapper_regs (
             readback_data_var[19:0] = field_storage.REG_WDMA_LEN.value.value;
         end
         if(rd_mux_addr == 5'h18) begin
-            readback_data_var[0] = hwif_in.REG_STATUS.busy.next;
-            readback_data_var[1] = field_storage.REG_STATUS.done.value;
-            readback_data_var[2] = field_storage.REG_STATUS.error.value;
-            readback_data_var[11:8] = field_storage.REG_STATUS.rdma_err.value;
-            readback_data_var[15:12] = field_storage.REG_STATUS.wdma_err.value;
+            readback_data_var[0] = hwif_in.REG_RDMA_STATUS.busy.next;
+            readback_data_var[1] = field_storage.REG_RDMA_STATUS.done.value;
+            readback_data_var[2] = field_storage.REG_RDMA_STATUS.error.value;
+            readback_data_var[7:4] = field_storage.REG_RDMA_STATUS.err_code.value;
+        end
+        if(rd_mux_addr == 5'h1c) begin
+            readback_data_var[0] = hwif_in.REG_WDMA_STATUS.busy.next;
+            readback_data_var[1] = field_storage.REG_WDMA_STATUS.done.value;
+            readback_data_var[2] = field_storage.REG_WDMA_STATUS.error.value;
+            readback_data_var[7:4] = field_storage.REG_WDMA_STATUS.err_code.value;
         end
         readback_data = readback_data_var;
         readback_done = decoded_req & ~decoded_req_is_wr;

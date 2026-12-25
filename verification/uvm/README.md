@@ -160,7 +160,7 @@ A test is found by name only if it is registered with
 | `npu_stub_smoke_test` | one fixed NPU job (6 register writes, data from the SRAM init file) on the stub accelerator |
 | `npu_stub_rand_test` | `NUM_JOBS` random NPU jobs on the stub: random addresses, lengths (1–2048 bytes) and data patterns |
 | `npu_stub_corner_test` | directed corner cases found as coverage holes: one beat, one byte, 4 KiB crossings (read and write), the longest job, all-ones data |
-| `npu_status_test` | the NPU status register `REG_STATUS`: reset value, busy, done, write-1-to-clear, and the error flags and codes of both DMAs (DMA access to the Exec SRAM, which the crossbar answers with DECERR) |
+| `npu_status_test` | the NPU status registers `REG_RDMA_STATUS` and `REG_WDMA_STATUS`: reset value, busy, done, write-1-to-clear, and the error flag and code of each DMA (DMA access to the Exec SRAM, which the crossbar answers with DECERR) |
 
 Examples:
 
@@ -286,15 +286,15 @@ A failing random run is reproduced with its seed:
 
 1. A **sequence** (`npu_job_seq`) does what firmware would do: write the input
    data into the data SRAM, program the six NPU registers, and poll the status
-   register `REG_STATUS` until `done` = 1 (then it checks that the job finished
-   without error and clears `done`). It randomizes a workload (`npu_workload`), unless the test
+   register `REG_WDMA_STATUS` until `done` = 1 (then it checks in both status
+   registers that the job finished without error and clears `done`). It randomizes a workload (`npu_workload`), unless the test
    hands it a fixed one (`seq.wl = ...`, used by the corner test).
 2. Two **passive monitors** (`axi_port_monitor`, one class used twice) watch the
    configuration port and the data port of the NPU wrapper and report every
    complete AXI burst (`axi_mon_item`).
 3. The **observer** (`npu_observer`) combines register writes, DMA reads and DMA
    writes into one **job** (`npu_job`). It also triggers the event
-   `npu_job_done`, which the sequence uses as a cross-check: when `REG_STATUS`
+   `npu_job_done`, which the sequence uses as a cross-check: when `REG_WDMA_STATUS`
    reports `done`, the observer must have seen all DMA beats of the job.
 4. The **scoreboard** (`npu_scoreboard`) gets the read data of each job, asks
    the **reference model** (`npu_ref_model`) for the expected output, and
@@ -446,7 +446,7 @@ all its registers and bursts; with `wf` the waveform is written.
   length, needs an extended sequence (`<name>_job_seq extends npu_job_seq`).
   Accelerator registers must be written **before** the DMA start, because the
   observer takes the snapshot `job.regs` at the start.
-* **Timeout:** `npu_job_seq` reports an error if `REG_STATUS.done` does not
+* **Timeout:** `npu_job_seq` reports an error if `REG_WDMA_STATUS.done` does not
   come within `timeout` (200 us, from `npu_reg_seq`); a slower accelerator
   sets `seq.timeout` in the test. Own sequences extend `npu_reg_seq` (or
   `npu_job_seq`) to reuse the register map, `read`/`write` and `wait_done`.

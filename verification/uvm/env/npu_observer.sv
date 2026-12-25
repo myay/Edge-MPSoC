@@ -115,7 +115,7 @@ class npu_observer extends uvm_component;
          job.end_time = $time;
          `uvm_info(get_name(), job.convert2string(), UVM_MEDIUM)
          ap.write(job);
-	 // tell npu_job_seq that all beats were seen (cross-check of REG_STATUS.done)
+	 // tell npu_job_seq that all beats were seen (cross-check of REG_WDMA_STATUS.done)
          uvm_event_pool::get_global("npu_job_done").trigger(job);
 
          job = null;

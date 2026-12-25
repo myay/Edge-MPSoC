@@ -133,25 +133,29 @@ module soc_tb;
       // =====================================================================
       // CHECK NPU WDMA RESULT: dst[i] == src[i] + 1 (per 32-bit half)
       // =====================================================================
-      // wait for the end of the job: poll REG_STATUS (0x18) until done = 1
-      // (bit 1), as firmware would; then check the error flag (bit 2) and
-      // clear done (write 1)
+      // wait for the end of the job: poll REG_WDMA_STATUS (0x1C) until
+      // done = 1 (bit 1), as firmware would; then check the error flag
+      // (bit 2) of both DMAs in REG_RDMA_STATUS (0x18) and REG_WDMA_STATUS,
+      // and clear done in both (write 1)
       begin : wait_npu_done
-         logic [63:0] st;
+         logic [63:0] rd_st, wr_st;
          int          polls;
          polls = 0;
          do begin
-            i_soc.i_cpu_bfm.axi_read(32'h4000_0018, st);
+            i_soc.i_cpu_bfm.axi_read(32'h4000_001C, wr_st);
             polls++;
-         end while (!st[1] && polls < 1000);
-         if (!st[1])
-           $display(">>>[TB] FAIL: NPU not done after %0d status reads (status=%h)", polls, st[31:0]);
-         else if (st[2])
-           $display(">>>[TB] FAIL: NPU job finished with error (rdma_err=%0d wdma_err=%0d)",
-                    st[11:8], st[15:12]);
+         end while (!wr_st[1] && polls < 1000);
+         i_soc.i_cpu_bfm.axi_read(32'h4000_0018, rd_st);
+         if (!wr_st[1])
+           $display(">>>[TB] FAIL: NPU not done after %0d status reads (wdma status=%h)", polls, wr_st[31:0]);
+         else if (rd_st[2] || wr_st[2])
+           $display(">>>[TB] FAIL: NPU job finished with error (rdma err_code=%0d, wdma err_code=%0d)",
+                    rd_st[7:4], wr_st[7:4]);
          else
-           $display(">>>[TB] NPU done after %0d status read(s) (status=%h)", polls, st[31:0]);
+           $display(">>>[TB] NPU done after %0d status read(s) (rdma status=%h, wdma status=%h)",
+                    polls, rd_st[31:0], wr_st[31:0]);
          i_soc.i_cpu_bfm.axi_write(32'h4000_0018, 64'h0000_0000_0000_0002);
+         i_soc.i_cpu_bfm.axi_write(32'h4000_001C, 64'h0000_0000_0000_0002);
       end
 
       begin : check_npu_wdma

@@ -11,8 +11,9 @@
 //   - AXIS always ready
 //   - Zero-poisoning resolved via structural packing block
 //   - Data path: RDMA -> NPU stub (+1 on each 32-bit word) -> WDMA -> memory
-//   - Status register REG_STATUS (0x18): busy, done, error and the error
-//     codes of both DMAs, so that software can poll for the end of a job
+//   - Status registers REG_RDMA_STATUS (0x18) and REG_WDMA_STATUS (0x1C):
+//     busy, done, error and the error code of each DMA, so that software
+//     can poll for the end of a job
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -407,16 +408,19 @@ module npu_wrapper #(
                                 );
 
    // =========================================================================
-   // JOB STATUS (REG_STATUS)
-   //   busy    : a started transfer has not finished yet. Per DMA, a counter
-   //             holds the number of descriptors that were queued (same
-   //             condition as the skid buffer) and whose status has not come
-   //             back yet.
-   //   done    : set by the WDMA status, which the DMA sends after the last
-   //             write response: the output is in memory. Cleared by
-   //             software (write 1) or by the next WDMA start.
-   //   error   : set when a DMA status carries an error code (sticky).
-   //   *_err   : error code of the last finished transfer of each DMA.
+   // JOB STATUS (REG_RDMA_STATUS, REG_WDMA_STATUS: same fields per DMA)
+   //   busy     : a started transfer has not finished yet. Per DMA, a counter
+   //              holds the number of descriptors that were queued (same
+   //              condition as the skid buffer) and whose status has not
+   //              come back yet.
+   //   done     : set by the status of the DMA. The RDMA sends it with the
+   //              last data beat to the NPU, the WDMA after the last write
+   //              response (the output is in memory: the job is complete).
+   //              Cleared by software (write 1) or by the next start of
+   //              the same DMA.
+   //   error    : set when the status of the DMA carries an error code
+   //              (sticky).
+   //   err_code : error code of the last finished transfer of the DMA.
    // =========================================================================
 
    logic	rdma_queue;
@@ -447,15 +451,21 @@ module npu_wrapper #(
    end
 
    always_comb begin
-      regs_hwif_in.REG_STATUS.busy.next     = (rdma_pending_q != 2'd0) || (wdma_pending_q != 2'd0);
-      regs_hwif_in.REG_STATUS.done.hwset    = wdma_status_valid;
-      regs_hwif_in.REG_STATUS.done.hwclr    = wdma_queue;
-      regs_hwif_in.REG_STATUS.error.hwset   = (rdma_status_valid && (rdma_status_error != 4'h0)) ||
-                                              (wdma_status_valid && (wdma_status_error != 4'h0));
-      regs_hwif_in.REG_STATUS.rdma_err.we   = rdma_status_valid;
-      regs_hwif_in.REG_STATUS.rdma_err.next = rdma_status_error;
-      regs_hwif_in.REG_STATUS.wdma_err.we   = wdma_status_valid;
-      regs_hwif_in.REG_STATUS.wdma_err.next = wdma_status_error;
+      // read DMA
+      regs_hwif_in.REG_RDMA_STATUS.busy.next     = (rdma_pending_q != 2'd0);
+      regs_hwif_in.REG_RDMA_STATUS.done.hwset    = rdma_status_valid;
+      regs_hwif_in.REG_RDMA_STATUS.done.hwclr    = rdma_queue;
+      regs_hwif_in.REG_RDMA_STATUS.error.hwset   = rdma_status_valid && (rdma_status_error != 4'h0);
+      regs_hwif_in.REG_RDMA_STATUS.err_code.we   = rdma_status_valid;
+      regs_hwif_in.REG_RDMA_STATUS.err_code.next = rdma_status_error;
+
+      // write DMA
+      regs_hwif_in.REG_WDMA_STATUS.busy.next     = (wdma_pending_q != 2'd0);
+      regs_hwif_in.REG_WDMA_STATUS.done.hwset    = wdma_status_valid;
+      regs_hwif_in.REG_WDMA_STATUS.done.hwclr    = wdma_queue;
+      regs_hwif_in.REG_WDMA_STATUS.error.hwset   = wdma_status_valid && (wdma_status_error != 4'h0);
+      regs_hwif_in.REG_WDMA_STATUS.err_code.we   = wdma_status_valid;
+      regs_hwif_in.REG_WDMA_STATUS.err_code.next = wdma_status_error;
    end
 
    // =========================================================================
