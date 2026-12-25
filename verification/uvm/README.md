@@ -162,6 +162,7 @@ A test is found by name only if it is registered with
 | `npu_stub_corner_test` | directed corner cases found as coverage holes: one beat, one byte, 4 KiB crossings (read and write), the longest job, all-ones data |
 | `npu_status_test` | the NPU status registers `REG_RDMA_STATUS` and `REG_WDMA_STATUS`: reset value, busy, done, write-1-to-clear, and the error flag and code of each DMA (DMA access to the Exec SRAM, which the crossbar answers with DECERR) |
 | `sampler_status_test` | the data sampler status register `REG_WDMA_STATUS` and `REG_WDMA_ERR`: reset value, busy for the whole transfer, done as a flag (write-1-to-clear, cleared by the next launch), the samples in memory at done (checked by the SoC scoreboard), and the error code (write to the Exec SRAM: DECERR) |
+| `fw_test` | PicoRV32 runs a firmware program (`+FIRMWARE=firmware/build/<name>.hex`, see the [firmware README](../../firmware/)); exit code 0 is a pass, another code, a CPU trap or a timeout (`+FW_TIMEOUT_US`, default 50 000 us) is an error |
 
 Examples:
 
@@ -237,7 +238,9 @@ The script
 
 1. builds the model once (`run_soc_tb.sh uvm`, log in `regress_out/build.log`);
 2. runs `soc_sram_read_write_test`, `npu_stub_smoke_test`,
-   `npu_stub_corner_test`, `npu_status_test`, `sampler_status_test` and
+   `npu_stub_corner_test`, `npu_status_test`, `sampler_status_test`,
+   `fw_test` with `boot_test` and `freertos_demo` (built with
+   `make -C firmware`; skipped if no RISC-V GCC is found) and
    `npu_stub_rand_test` with
    seeds 1..N, each in its
    own folder `regress_out/<run>/` (`sim.log`, `coverage.dat`);

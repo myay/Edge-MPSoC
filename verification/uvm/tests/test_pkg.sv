@@ -48,4 +48,5 @@ import uvm_pkg::*;
 `include "npu_stub_corner_test.sv"
 `include "npu_status_test.sv"
 `include "sampler_status_test.sv"
+`include "fw_test.sv"
 endpackage
