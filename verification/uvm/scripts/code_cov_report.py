@@ -76,14 +76,14 @@ def main():
 
     if len(paths) > 1:
         print(f"merged code coverage of {len(paths)} runs")
-        print(f"{'file':<74}" + "".join(f"{name:>22}" for name in KINDS.values()))
-        total = {k: [0, 0] for k in KINDS}
+    print(f"{'file':<74}" + "".join(f"{name:>22}" for name in KINDS.values()))
+    total = {k: [0, 0] for k in KINDS}
     for f in sorted(stats):
         for k in KINDS:
             total[k][0] += stats[f][k][0]
             total[k][1] += stats[f][k][1]
-            print(f"{f:<74}" + "".join(f"{pct(*stats[f][k]):>22}" for k in KINDS))
-            print(f"{'total':<74}" + "".join(f"{pct(*total[k]):>22}" for k in KINDS))
+        print(f"{f:<74}" + "".join(f"{pct(*stats[f][k]):>22}" for k in KINDS))
+    print(f"{'total':<74}" + "".join(f"{pct(*total[k]):>22}" for k in KINDS))
 
     if uncovered:
         for f in sorted(stats):

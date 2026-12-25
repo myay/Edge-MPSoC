@@ -61,6 +61,33 @@ peakrdl html data_sampler_wrapper_regs.rdl -o ./docs/register_map/
 peakrdl regblock data_sampler_wrapper_regs.rdl -o generated/ --cpuif axi4-lite-flat
 ```
 
+### NPU registers (base `0x4000_0000`, `npu_wrapper_regs.rdl`)
+
+| Offset | Register | Access | Description |
+| --- | --- | --- | --- |
+| `0x00` | `REG_RDMA_ADDR` | RW | read DMA source address (8-byte aligned) |
+| `0x04` | `REG_RDMA_LEN` | RW | read DMA length in bytes |
+| `0x08` | `REG_RDMA_CTRL` | W | write 1: start the read DMA |
+| `0x0C` | `REG_WDMA_ADDR` | RW | write DMA destination address (8-byte aligned) |
+| `0x10` | `REG_WDMA_LEN` | RW | write DMA length in bytes |
+| `0x14` | `REG_WDMA_CTRL` | W | write 1: start the write DMA |
+| `0x18` | `REG_RDMA_STATUS` | R / W1C | read DMA status (fields below) |
+| `0x1C` | `REG_WDMA_STATUS` | R / W1C | write DMA status (fields below) |
+
+Both status registers have the same fields:
+
+| Bits | Field | Access | Description |
+| --- | --- | --- | --- |
+| 0 | `busy` | R | a started transfer of this DMA has not finished |
+| 1 | `done` | R / W1C | the transfer has finished (read DMA: last data beat delivered to the NPU; write DMA: output in memory, all write responses received); also cleared by the next start of this DMA |
+| 2 | `error` | R / W1C | a transfer finished with an error (sticky) |
+| 7:4 | `err_code` | R | error code of the last transfer (0: none; read DMA 4/5: SLVERR/DECERR; write DMA 6/7: SLVERR/DECERR) |
+
+A job: program and start both DMAs, poll `REG_WDMA_STATUS` until `done` = 1
+(the output is in memory), check `error` in both status registers, then write
+`0x6` to both to clear `done` and `error`. Start a DMA again only when its
+`busy` = 0.
+
 ---
 
 ## Firmware Compilation

@@ -40,7 +40,70 @@ addrmap npu_wrapper_regs {
 	    reset = 1'b0;
         } valid[1];
     } REG_WDMA_CTRL @0x14;
+
+    // STATUS: one register per DMA, same layout
+    // Software flow: program and start RDMA and WDMA, poll REG_WDMA_STATUS
+    // until done = 1 (the output is in memory), check error in both
+    // registers, then write 1 to done and error to clear them.
+    // Start a DMA again only when its busy = 0 (a start while the
+    // descriptor of the previous transfer is still pending is ignored).
+    reg {
+        name = "RDMA Status";
+
+        field {
+            name = "Busy";
+            desc = "1 while a started RDMA transfer has not finished.";
+            hw=w; sw=r;
+        } busy[0:0] = 0;
+
+        field {
+            name = "Done";
+            desc = "Set when the RDMA has delivered the last data beat to the NPU. Cleared by writing 1, and by the next RDMA start.";
+            hw=na; sw=rw; woclr; hwset; hwclr;
+        } done[1:1] = 0;
+
+        field {
+            name = "Error";
+            desc = "Set when an RDMA transfer finishes with an error (err_code != 0). Sticky, cleared by writing 1.";
+            hw=na; sw=rw; woclr; hwset;
+        } error[2:2] = 0;
+
+        field {
+            name = "RDMA Error Code";
+            desc = "Error code of the last finished RDMA transfer (0: none, 4: SLVERR, 5: DECERR).";
+            hw=w; sw=r; we;
+        } err_code[7:4] = 0;
+    } REG_RDMA_STATUS @0x18;
+
+    reg {
+        name = "WDMA Status";
+
+        field {
+            name = "Busy";
+            desc = "1 while a started WDMA transfer has not finished.";
+            hw=w; sw=r;
+        } busy[0:0] = 0;
+
+        field {
+            name = "Done";
+            desc = "Set when the WDMA has written the last output (all write responses received): the job is complete. Cleared by writing 1, and by the next WDMA start.";
+            hw=na; sw=rw; woclr; hwset; hwclr;
+        } done[1:1] = 0;
+
+        field {
+            name = "Error";
+            desc = "Set when a WDMA transfer finishes with an error (err_code != 0). Sticky, cleared by writing 1.";
+            hw=na; sw=rw; woclr; hwset;
+        } error[2:2] = 0;
+
+        field {
+            name = "WDMA Error Code";
+            desc = "Error code of the last finished WDMA transfer (0: none, 6: SLVERR, 7: DECERR).";
+            hw=w; sw=r; we;
+        } err_code[7:4] = 0;
+    } REG_WDMA_STATUS @0x1C;
 };
 
-// peakrdl regblock npu_wrapper_regs.rdl --cpuif axi4-lite -o ./peakrdl/
+// peakrdl regblock npu_wrapper_regs.rdl --cpuif axi4-lite-flat -o generated/
+// (the old command line was: peakrdl regblock npu_wrapper_regs.rdl --cpuif axi4-lite -o ./peakrdl/)
 // peakrdl html npu_wrapper_regs.rdl -o ./docs/register_map/

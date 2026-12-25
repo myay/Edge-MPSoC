@@ -160,6 +160,7 @@ A test is found by name only if it is registered with
 | `npu_stub_smoke_test` | one fixed NPU job (6 register writes, data from the SRAM init file) on the stub accelerator |
 | `npu_stub_rand_test` | `NUM_JOBS` random NPU jobs on the stub: random addresses, lengths (1–2048 bytes) and data patterns |
 | `npu_stub_corner_test` | directed corner cases found as coverage holes: one beat, one byte, 4 KiB crossings (read and write), the longest job, all-ones data |
+| `npu_status_test` | the NPU status registers `REG_RDMA_STATUS` and `REG_WDMA_STATUS`: reset value, busy, done, write-1-to-clear, and the error flag and code of each DMA (DMA access to the Exec SRAM, which the crossbar answers with DECERR) |
 
 Examples:
 
@@ -235,7 +236,8 @@ The script
 
 1. builds the model once (`run_soc_tb.sh uvm`, log in `regress_out/build.log`);
 2. runs `soc_sram_read_write_test`, `npu_stub_smoke_test`,
-   `npu_stub_corner_test` and `npu_stub_rand_test` with seeds 1..N, each in its
+   `npu_stub_corner_test`, `npu_status_test` and `npu_stub_rand_test` with
+   seeds 1..N, each in its
    own folder `regress_out/<run>/` (`sim.log`, `coverage.dat`);
 3. prints one PASS/FAIL line per run (PASS: report summary reached, 0
    `UVM_ERROR`, 0 `UVM_FATAL`) and the merged coverage of all runs;
@@ -283,16 +285,17 @@ A failing random run is reproduced with its seed:
 ```
 
 1. A **sequence** (`npu_job_seq`) does what firmware would do: write the input
-   data into the data SRAM, program the six NPU registers, and wait for the
-   job to complete. It randomizes a workload (`npu_workload`), unless the test
+   data into the data SRAM, program the six NPU registers, and poll the status
+   register `REG_WDMA_STATUS` until `done` = 1 (then it checks in both status
+   registers that the job finished without error and clears `done`). It randomizes a workload (`npu_workload`), unless the test
    hands it a fixed one (`seq.wl = ...`, used by the corner test).
 2. Two **passive monitors** (`axi_port_monitor`, one class used twice) watch the
    configuration port and the data port of the NPU wrapper and report every
    complete AXI burst (`axi_mon_item`).
 3. The **observer** (`npu_observer`) combines register writes, DMA reads and DMA
    writes into one **job** (`npu_job`). It also triggers the event
-   `npu_job_done`, which the sequence waits for: the NPU has no status
-   register.
+   `npu_job_done`, which the sequence uses as a cross-check: when `REG_WDMA_STATUS`
+   reports `done`, the observer must have seen all DMA beats of the job.
 4. The **scoreboard** (`npu_scoreboard`) gets the read data of each job, asks
    the **reference model** (`npu_ref_model`) for the expected output, and
    compares it with the DMA writes byte by byte (only bytes with a strobe bit
@@ -313,7 +316,7 @@ set_type_override_by_type(npu_ref_model::get_type(), npu_stub_ref_model::get_typ
 | `tb_top/` | testbench top (`soc_uvm_tb.sv`), BFM interface |
 | `common/` | generic AXI monitor: interface, connect macro, item, monitor class |
 | `agents/cpu_axi_agent/` | CPU AXI agent (drives the CPU BFM) |
-| `agents/cpu_axi_agent/sequences/` | sequences: SRAM test, NPU smoke job, NPU job (random or fixed workload) |
+| `agents/cpu_axi_agent/sequences/` | sequences: SRAM test, NPU smoke job, NPU register access (`npu_reg_seq`: register map, `wait_done`), NPU job (random or fixed workload), status register test |
 | `env/` | SoC environment and scoreboard; NPU job, workload, observer, reference model base, scoreboard, coverage |
 | `accel/stub/` | accelerator-specific part for the stub: reference model |
 | `tests/` | tests and `test_pkg.sv` |
@@ -443,8 +446,10 @@ all its registers and bursts; with `wf` the waveform is written.
   length, needs an extended sequence (`<name>_job_seq extends npu_job_seq`).
   Accelerator registers must be written **before** the DMA start, because the
   observer takes the snapshot `job.regs` at the start.
-* **Timeout:** `npu_job_seq` reports an error if a job takes longer than
-  `timeout` (200 us); a slower accelerator sets `seq.timeout` in the test.
+* **Timeout:** `npu_job_seq` reports an error if `REG_WDMA_STATUS.done` does not
+  come within `timeout` (200 us, from `npu_reg_seq`); a slower accelerator
+  sets `seq.timeout` in the test. Own sequences extend `npu_reg_seq` (or
+  `npu_job_seq`) to reuse the register map, `read`/`write` and `wait_done`.
 * **Coverage:** write `<name>_coverage extends npu_coverage` with its own
   covergroup (register values, data features) and select it with an override
   of `npu_coverage`.

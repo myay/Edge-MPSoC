@@ -30,7 +30,16 @@ class axi_scoreboard extends uvm_scoreboard;
 
    // The write() function is called automatically whenever the monitor calls ap.write(trans) to receive a transaction
    // Whenever a connected monitor calls analysis_port.write(trans), UVM automatically invokes this function inside the scoreboard, passing the transaction object trans
+   // The golden memory models only the two SRAMs. Peripheral registers
+   // (NPU, data sampler) are not memory: hardware changes them (e.g. the
+   // NPU status register), so they are not checked here.
+   function bit is_memory(logic [31:0] addr);
+      return (addr inside {[32'h0000_0000 : 32'h0000_FFFF]}) ||   // Exec SRAM
+             (addr inside {[32'h1000_0000 : 32'h1000_FFFF]});     // Data SRAM
+   endfunction
+
    virtual function void write(axi_transaction trans);
+      if (!is_memory(trans.addr)) return;
       // Assuming your cmd enum uses 1 for WRITE and 0 for READ
       if (trans.cmd == AXI_WRITE) begin
          // Update the golden model on an observed write

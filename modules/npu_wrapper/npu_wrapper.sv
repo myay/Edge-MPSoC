@@ -11,6 +11,9 @@
 //   - AXIS always ready
 //   - Zero-poisoning resolved via structural packing block
 //   - Data path: RDMA -> NPU stub (+1 on each 32-bit word) -> WDMA -> memory
+//   - Status registers REG_RDMA_STATUS (0x18) and REG_WDMA_STATUS (0x1C):
+//     busy, done, error and the error code of each DMA, so that software
+//     can poll for the end of a job
 // ============================================================================
 
 `include "axi_typedefs.svh"
@@ -48,6 +51,7 @@ module npu_wrapper #(
    // =========================================================================
 
    npu_wrapper_regs_pkg::npu_wrapper_regs__out_t regs_hwif_out;
+   npu_wrapper_regs_pkg::npu_wrapper_regs__in_t  regs_hwif_in;
 
    // =========================================================================
    // AXI-LITE WIRES
@@ -166,7 +170,7 @@ module npu_wrapper #(
    logic	wdesc_valid_q;
    logic	wdma_desc_ready;
 
-   logic	debug_wdma_status_valid;
+   logic	wdma_status_valid;
 
    always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -214,9 +218,9 @@ module npu_wrapper #(
    logic [7:0]	npu_core_keep;
    logic	npu_core_last;
 
-   logic [7:0]	debug_rdma_status_tag;
-   logic [3:0]	debug_rdma_status_error;
-   logic	debug_rdma_status_valid;
+   logic [7:0]	rdma_status_tag;
+   logic [3:0]	rdma_status_error;
+   logic	rdma_status_valid;
 
    logic	npu_core_last_raw;
 
@@ -224,8 +228,8 @@ module npu_wrapper #(
 			 npu_core_valid &&
 			 npu_core_last_raw;
 
-   logic [19:0]	debug_wdma_status_len;
-   logic [3:0]	debug_wdma_status_error;
+   logic [19:0]	wdma_status_len;
+   logic [3:0]	wdma_status_error;
 
    // =========================================================================
    // NPU STUB (placeholder for the real NPU core)
@@ -288,9 +292,9 @@ module npu_wrapper #(
                                 .s_axis_read_desc_valid        ( desc_valid_q    ),
                                 .s_axis_read_desc_ready        ( rdma_desc_ready ),
 
-                                .m_axis_read_desc_status_tag   ( debug_rdma_status_tag   ),
-                                .m_axis_read_desc_status_error ( debug_rdma_status_error ),
-                                .m_axis_read_desc_status_valid ( debug_rdma_status_valid ),
+                                .m_axis_read_desc_status_tag   ( rdma_status_tag   ),
+                                .m_axis_read_desc_status_error ( rdma_status_error ),
+                                .m_axis_read_desc_status_valid ( rdma_status_valid ),
 
                                 .m_axis_read_data_tdata        ( npu_core_data  ),
                                 .m_axis_read_data_tvalid       ( npu_core_valid ),
@@ -362,13 +366,13 @@ module npu_wrapper #(
                                 .s_axis_write_desc_valid        ( wdesc_valid_q   ),
                                 .s_axis_write_desc_ready        ( wdma_desc_ready ),
 
-                                .m_axis_write_desc_status_len   ( debug_wdma_status_len   ),
+                                .m_axis_write_desc_status_len   ( wdma_status_len   ),
                                 .m_axis_write_desc_status_tag   ( ),
                                 .m_axis_write_desc_status_id    ( ),
                                 .m_axis_write_desc_status_dest  ( ),
                                 .m_axis_write_desc_status_user  ( ),
-                                .m_axis_write_desc_status_error ( debug_wdma_status_error ),
-                                .m_axis_write_desc_status_valid ( debug_wdma_status_valid ),
+                                .m_axis_write_desc_status_error ( wdma_status_error ),
+                                .m_axis_write_desc_status_valid ( wdma_status_valid ),
 
                                 .s_axis_write_data_tdata        ( npu_out_data   ),
                                 .s_axis_write_data_tkeep        ( npu_out_keep   ),
@@ -402,6 +406,67 @@ module npu_wrapper #(
                                 .enable                         ( 1'b1 ),
                                 .abort                          ( 1'b0 )
                                 );
+
+   // =========================================================================
+   // JOB STATUS (REG_RDMA_STATUS, REG_WDMA_STATUS: same fields per DMA)
+   //   busy     : a started transfer has not finished yet. Per DMA, a counter
+   //              holds the number of descriptors that were queued (same
+   //              condition as the skid buffer) and whose status has not
+   //              come back yet.
+   //   done     : set by the status of the DMA. The RDMA sends it with the
+   //              last data beat to the NPU, the WDMA after the last write
+   //              response (the output is in memory: the job is complete).
+   //              Cleared by software (write 1) or by the next start of
+   //              the same DMA.
+   //   error    : set when the status of the DMA carries an error code
+   //              (sticky).
+   //   err_code : error code of the last finished transfer of the DMA.
+   // =========================================================================
+
+   logic	rdma_queue;
+   logic	wdma_queue;
+   logic [1:0]	rdma_pending_q;
+   logic [1:0]	wdma_pending_q;
+
+   assign rdma_queue = rdma_valid && !desc_valid_q;
+   assign wdma_queue = wdma_valid && !wdesc_valid_q;
+
+   always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+         rdma_pending_q <= '0;
+         wdma_pending_q <= '0;
+      end
+      else begin
+         case ({rdma_queue, rdma_status_valid})
+           2'b10:   rdma_pending_q <= rdma_pending_q + 2'd1;
+           2'b01:   rdma_pending_q <= rdma_pending_q - 2'd1;
+           default: ;
+         endcase
+         case ({wdma_queue, wdma_status_valid})
+           2'b10:   wdma_pending_q <= wdma_pending_q + 2'd1;
+           2'b01:   wdma_pending_q <= wdma_pending_q - 2'd1;
+           default: ;
+         endcase
+      end
+   end
+
+   always_comb begin
+      // read DMA
+      regs_hwif_in.REG_RDMA_STATUS.busy.next     = (rdma_pending_q != 2'd0);
+      regs_hwif_in.REG_RDMA_STATUS.done.hwset    = rdma_status_valid;
+      regs_hwif_in.REG_RDMA_STATUS.done.hwclr    = rdma_queue;
+      regs_hwif_in.REG_RDMA_STATUS.error.hwset   = rdma_status_valid && (rdma_status_error != 4'h0);
+      regs_hwif_in.REG_RDMA_STATUS.err_code.we   = rdma_status_valid;
+      regs_hwif_in.REG_RDMA_STATUS.err_code.next = rdma_status_error;
+
+      // write DMA
+      regs_hwif_in.REG_WDMA_STATUS.busy.next     = (wdma_pending_q != 2'd0);
+      regs_hwif_in.REG_WDMA_STATUS.done.hwset    = wdma_status_valid;
+      regs_hwif_in.REG_WDMA_STATUS.done.hwclr    = wdma_queue;
+      regs_hwif_in.REG_WDMA_STATUS.error.hwset   = wdma_status_valid && (wdma_status_error != 4'h0);
+      regs_hwif_in.REG_WDMA_STATUS.err_code.we   = wdma_status_valid;
+      regs_hwif_in.REG_WDMA_STATUS.err_code.next = wdma_status_error;
+   end
 
    // =========================================================================
    // AXI MASTER PORT PACKING & STRUCTURAL TIEOFFS
@@ -540,6 +605,7 @@ module npu_wrapper #(
                                         .s_axil_rdata    ( s_axil_rdata   ),
                                         .s_axil_rresp    ( s_axil_rresp   ),
 
+                                        .hwif_in         ( regs_hwif_in   ),
                                         .hwif_out        ( regs_hwif_out  )
                                         );
 
@@ -557,9 +623,9 @@ module npu_wrapper #(
       if (wdma_valid)
         $display("[%0t] WDMA_VALID_PULSE", $time);
 
-      if (debug_wdma_status_valid)
+      if (wdma_status_valid)
         $display("[%0t] [WDMA_DONE] len=%0d err=%0h", $time,
-                 debug_wdma_status_len, debug_wdma_status_error);
+                 wdma_status_len, wdma_status_error);
 
       if (mst_req_o.aw_valid && mst_resp_i.aw_ready)
         $display("[%0t] AW HANDSHAKE addr=%h len=%0d", $time,
@@ -611,9 +677,14 @@ module npu_wrapper #(
    // 1. Keep this block to monitor ERRORS (Control Plane)
    initial begin
       forever @(posedge clk_i) begin
-         if (debug_rdma_status_valid) begin
-            if (debug_rdma_status_error != 4'h0) begin
-               $display("[%0t] [RDMA_ERROR] err=%0h", $time, debug_rdma_status_error);
+         if (rdma_status_valid) begin
+            if (rdma_status_error != 4'h0) begin
+               $display("[%0t] [RDMA_ERROR] err=%0h", $time, rdma_status_error);
+            end
+         end
+         if (wdma_status_valid) begin
+            if (wdma_status_error != 4'h0) begin
+               $display("[%0t] [WDMA_ERROR] err=%0h", $time, wdma_status_error);
             end
          end
       end

@@ -38,7 +38,8 @@ fi
 # ---- 2. the runs: name and plusargs ----
 runs=("soc_sram    +UVM_TESTNAME=soc_sram_read_write_test"
       "npu_smoke   +UVM_TESTNAME=npu_stub_smoke_test"
-      "npu_corner  +UVM_TESTNAME=npu_stub_corner_test")
+      "npu_corner  +UVM_TESTNAME=npu_stub_corner_test"
+      "npu_status  +UVM_TESTNAME=npu_status_test")
 for s in $(seq 1 "$num_seeds"); do
     runs+=("npu_rand_s$s +UVM_TESTNAME=npu_stub_rand_test +NUM_JOBS=$num_jobs +verilator+seed+$s")
 done
@@ -62,7 +63,7 @@ for r in "${runs[@]}"; do
         result="FAIL"
         fails=$((fails + 1))
     fi
-    details=$(grep -o "[0-9]* job(s) checked: .*" "$log" | tail -1)
+    details=$(grep -oE "[0-9]+ (job\(s\) checked:|status check\(s\),) .*" "$log" | tail -1)
     printf "%-14s %-6s %s\n" "$name" "$result" "${details:--}"
 done
 
