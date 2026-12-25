@@ -2,8 +2,8 @@
 	.global _start
 
 _start:
-	/* Initialize Stack Pointer to the top of the 16 KiB Exec SRAM */
-	li sp, 0x4000
+	/* Initialize Stack Pointer to the top of the 32 KiB Exec SRAM */
+	li sp, 0x8000
 
 	/* Jump to the C main function */
 	call main

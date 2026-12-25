@@ -14,9 +14,9 @@ SIZE    := $(CROSS)size
 PYTHON  ?= python3
 
 # memory sizes: must match MemDepth x 8 bytes in modules/soc_top/soc.sv
-# 16 KiB Exec SRAM, 16 KiB Data SRAM
-EXEC_SIZE  ?= 0x4000
-DATA_SIZE  ?= 0x4000
+# 32 KiB Exec SRAM, 32 KiB Data SRAM
+EXEC_SIZE  ?= 0x8000
+DATA_SIZE  ?= 0x8000
 # main stack (with FreeRTOS: the interrupt stack), DMA buffers at the end
 STACK_SIZE ?= 0x400
 DMA_SIZE   ?= 0x800

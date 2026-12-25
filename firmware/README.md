@@ -58,8 +58,8 @@ about 2.1 million cycles (30 s).
 
 | Address | Size | Use |
 | --- | --- | --- |
-| `0x0000_0000` | 16 KiB | Exec SRAM: vectors (`0x00` reset, `0x10` interrupt), code, constants, initial values of `.data` |
-| `0x1000_0000` | 16 KiB | Data SRAM: `.data`, `.bss` (with the FreeRTOS heap), main stack (1 KiB, with FreeRTOS the interrupt stack), DMA buffers (last 2 KiB, `__dma_start`) |
+| `0x0000_0000` | 32 KiB | Exec SRAM: vectors (`0x00` reset, `0x10` interrupt), code, constants, initial values of `.data` |
+| `0x1000_0000` | 32 KiB | Data SRAM: `.data`, `.bss` (with the FreeRTOS heap), main stack (1 KiB, with FreeRTOS the interrupt stack), DMA buffers (last 2 KiB, `__dma_start`) |
 | `0x2000_0000` | 4 B | simulation console: one character per write |
 | `0x2000_0004` | 4 B | simulation exit code |
 | `0x4000_0000` | | NPU registers |

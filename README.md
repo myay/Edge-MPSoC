@@ -54,8 +54,8 @@ The firmware tests do not need the init file of the Exec SRAM: the testbenches l
 
 | Address | Size | Target |
 | --- | --- | --- |
-| `0x0000_0000` | 16 KiB | Exec SRAM (`ExecMemDepth` = 2048 words of 8 bytes in `soc.sv`) |
-| `0x1000_0000` | 16 KiB | Data SRAM (`DataMemDepth` = 2048) |
+| `0x0000_0000` | 32 KiB | Exec SRAM (`ExecMemDepth` = 4096 words of 8 bytes in `soc.sv`) |
+| `0x1000_0000` | 32 KiB | Data SRAM (`DataMemDepth` = 4096) |
 | `0x4000_0000` | 64 KiB | NPU registers |
 | `0x4001_0000` | 64 KiB | data sampler registers |
 

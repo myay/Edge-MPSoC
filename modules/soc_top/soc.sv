@@ -149,12 +149,13 @@ module soc #(
 
    typedef axi_pkg::xbar_rule_32_t my_xbar_rule_t;
 
-   // SRAM sizes: MemDepth words of 8 bytes (2048 -> 16 KiB each, one IHP
-   // RM_IHPSG13_1P_2048x64 macro in the ASIC). The address windows below
-   // have exactly this size: an access behind the end gets a DECERR from the
-   // crossbar instead of wrapping around to the start of the SRAM.
-   localparam int unsigned ExecMemDepth = 2048;
-   localparam int unsigned DataMemDepth = 2048;
+   // SRAM sizes: MemDepth words of 8 bytes (4096 -> 32 KiB each). Note: the
+   // ASIC SRAM wrapper (asic/ihp130/sram) has macros only for 1024 and 2048
+   // words. The address windows below have exactly this size: an access
+   // behind the end gets a DECERR from the crossbar instead of wrapping
+   // around to the start of the SRAM.
+   localparam int unsigned ExecMemDepth = 4096;
+   localparam int unsigned DataMemDepth = 4096;
    localparam logic [31:0] ExecMemBytes = ExecMemDepth * 8;
    localparam logic [31:0] DataMemBytes = DataMemDepth * 8;
 
@@ -162,7 +163,7 @@ module soc #(
 									 '{
 									   idx:        32'd3, // Data/DMA SRAM
 									   start_addr: 32'h10000000,
-									   end_addr:   32'h10000000 + DataMemBytes - 1 // 16 KiB Data SRAM
+									   end_addr:   32'h10000000 + DataMemBytes - 1 // 32 KiB Data SRAM
 									   },
 									 '{
 									   idx:        32'd2, // Data Sampler Config (Peripheral MMIO)
@@ -177,7 +178,7 @@ module soc #(
 									 '{
 									   idx:        32'd0, // Executable SRAM (Boot Space)
 									   start_addr: 32'h00000000,
-									   end_addr:   ExecMemBytes - 1 // 16 KiB Exec SRAM
+									   end_addr:   ExecMemBytes - 1 // 32 KiB Exec SRAM
 									   }
 									 };
 
