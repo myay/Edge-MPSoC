@@ -59,7 +59,7 @@ module soc_fw_tb;
       end
       fd = $fopen(fw, "r");
       if (fd == 0) begin
-	 $display(">>>[FW_TB] FAIL: program %s not found (a relative path starts in the simulation folder)", fw);
+	 $display(">>>[FW_TB] FAIL: program %s not found (build it with make -C firmware)", fw);
 	 $finish;
       end
       $fclose(fd);

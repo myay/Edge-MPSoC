@@ -139,7 +139,7 @@ module soc_uvm_tb;
       if ($value$plusargs("FIRMWARE=%s", fw)) begin
          fd = $fopen(fw, "r");
          if (fd == 0)
-           `uvm_fatal("soc_uvm_tb", $sformatf("firmware %s not found (a relative path starts in the simulation folder)", fw))
+           `uvm_fatal("soc_uvm_tb", $sformatf("firmware %s not found (build it with make -C firmware)", fw))
          $fclose(fd);
          #2;   // reset is low from 1 ns on (see above)
          foreach (i_soc.i_ram_exec_slave_0.i_sram.mem[i])
