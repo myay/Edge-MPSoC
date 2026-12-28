@@ -1,7 +1,12 @@
 `timescale 1ns/1ps // unit of time for delay / time precision (resolution of the smallest step the sim takes)
 //`include "../include/axi/typedef.svh"
 
-module soc_tb;
+module soc_tb #(
+   // CPU configuration of the SoC (soc.sv), set by ./run_soc_tb.sh tb <Cpu>;
+   // the test itself uses the CPU BFM
+   parameter string Cpu         = "PICORV32",
+   parameter bit    Cv32FetchEn = 1'b1
+);
 
    // ---------------------------
    // Clock / Reset
@@ -425,7 +430,9 @@ module soc_tb;
    soc #(
 	 .SocAddrWidth ( AXI_ADDR_WIDTH ),
 	 .SocDataWidth ( AXI_DATA_WIDTH ),
-	 .SocIdWidth   ( AXI_ID_WIDTH   ) 
+	 .SocIdWidth   ( AXI_ID_WIDTH   ),
+	 .Cpu          ( Cpu ),
+	 .Cv32FetchEn  ( Cv32FetchEn )
 	 ) i_soc (
 		  .clk_i       ( clk       ),
 		  .rst_ni      ( rst_n_spi     ),
