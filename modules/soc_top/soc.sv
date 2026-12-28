@@ -284,9 +284,8 @@ module soc #(
       cpu_cv32e40p_axi #(
 			 .axi_req_t       ( slv_req_t ),
 			 .axi_resp_t      ( slv_resp_t ),
-			 .axi_lite_req_t  ( axi_lite_req_t ),
-			 .axi_lite_resp_t ( axi_lite_resp_t ),
 			 .AxiDataWidth    ( SocDataWidth ),
+			 .AxiUserWidth    ( TB_USER_W ),
 			 .ItcmInit        ( Cv32ItcmInit )
 			 ) i_cpu_cv32e40p (
 					   .clk_i      ( clk_i ),

@@ -13,8 +13,10 @@
 //   ITCM data   sw / lw of the result at 0x3000_0084 (the ITCM arbiter: data
 //               port and fetch want the single-port ITCM at the same time)
 //   DTCM        sw / lw of the result at 0x3010_0000
-//   AXI         8 x sw / lw at 0x1000_0100 (data SRAM, through the crossbar)
-//   exit        exit code (SRAM read - 8.4375, 0 = equal) to 0x2000_0004
+//   AXI         8 x sw / lw at 0x1000_0100 (data SRAM, through the crossbar),
+//               each lw followed by an ITCM lw (the answers must come back
+//               in order, or a5 / s1 get the wrong value)
+//   exit        exit code to 0x2000_0004: 0 if a5 = 8.4375 and s1 = 2.25
 // PicoRV32 program (Exec SRAM, Cpu = "BOTH" only), at the same time:
 //   AXI         8 x sw / lw of 0x1234_5678 at 0x1000_0200 (data SRAM)
 // The testbench checks the words in the data SRAM, the ITCM and the DTCM
@@ -55,7 +57,7 @@ module cv32_smoke_tb #(
    // ------------------------------------------------------------------------
    // Programs (checked against the GNU assembler, -march=rv32imc_zfinx)
    // ------------------------------------------------------------------------
-   localparam logic [31:0] CV32_PROG [21] = '{
+   localparam logic [31:0] CV32_PROG [24] = '{
       32'h3fc00537,  // lui    a0, 0x3fc00       a0 = 0x3fc0_0000 = 1.5
       32'h30000437,  // lui    s0, 0x30000       s0 = 0x3000_0000 (ITCM)
       32'h08042583,  // lw     a1, 0x80(s0)      ITCM read: a1 = 2.25 = 0x4010_0000
@@ -70,11 +72,14 @@ module cv32_smoke_tb #(
       32'h00800393,  // addi   t2, x0, 8         8 rounds
       32'h10e32023,  // loop: sw a4, 0x100(t1)   AXI write
       32'h10032783,  // lw     a5, 0x100(t1)     AXI read
+      32'h08042483,  // lw     s1, 0x80(s0)      ITCM read right after: must wait for the AXI answer
       32'hfff38393,  // addi   t2, t2, -1
-      32'hfe039ae3,  // bne    t2, x0, loop
+      32'hfe0398e3,  // bne    t2, x0, loop
       32'h20000e37,  // lui    t3, 0x20000       t3 = 0x2000_0000 (console)
       32'h410708b7,  // lui    a7, 0x41070       a7 = 8.4375 (expected result)
       32'h41178833,  // sub    a6, a5, a7        0 if the whole chain was right
+      32'h40b484b3,  // sub    s1, s1, a1        0 if the ITCM read got 2.25
+      32'h00986833,  // or     a6, a6, s1
       32'h010e2223,  // sw     a6, 4(t3)         exit code
       32'h0000006f   // j      .
    };

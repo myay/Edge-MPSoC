@@ -4,6 +4,7 @@
 +incdir+./deps/common_cells/include
 // this repo
 +incdir+./include
++incdir+./deps/obi/include
       
  // pulp/axi stuff
 ./deps/axi/src/axi_pkg.sv
@@ -240,6 +241,9 @@
 ./deps/cv32e40p/rtl/cv32e40p_fp_wrapper.sv
 ./deps/cv32e40p/rtl/cv32e40p_top.sv
 ./deps/cv32e40p/rtl/../bhv/cv32e40p_sim_clock_gate.sv
+// obi (pulp-platform/obi) and the OBI -> AXI bridge (pulp-platform/axi_obi)
+./deps/obi/src/obi_pkg.sv
+./deps/axi_obi/src/obi_to_axi.sv
 ./modules/cv32e40p/cpu_cv32e40p_axi.sv
 
 // spi
