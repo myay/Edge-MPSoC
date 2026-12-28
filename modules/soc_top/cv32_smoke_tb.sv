@@ -8,15 +8,19 @@
 //
 // CV32E40P program (its ITCM, 0x3000_0000), checks one connection per step:
 //   start       first fetch at 0x3000_0000 (clock, reset, fetch_en, ITCM)
+//   ITCM data   lw of the constant 2.25 from the ITCM (0x3000_0080)
 //   FPU         fadd.s 1.5 + 2.25 = 3.75, fmul.s 3.75 * 2.25 = 8.4375
+//   ITCM data   sw / lw of the result at 0x3000_0084 (the ITCM arbiter: data
+//               port and fetch want the single-port ITCM at the same time)
 //   DTCM        sw / lw of the result at 0x3010_0000
 //   AXI         8 x sw / lw at 0x1000_0100 (data SRAM, through the crossbar)
-//   exit        exit code (SRAM read - FPU result, 0 = equal) to 0x2000_0004
+//   exit        exit code (SRAM read - 8.4375, 0 = equal) to 0x2000_0004
 // PicoRV32 program (Exec SRAM, Cpu = "BOTH" only), at the same time:
 //   AXI         8 x sw / lw of 0x1234_5678 at 0x1000_0200 (data SRAM)
-// The testbench checks the words in the data SRAM and the DTCM (backdoor),
-// the exit code, and with "BOTH" that both CPUs requested the crossbar in
-// the same cycle at least once.
+// The testbench checks the words in the data SRAM, the ITCM and the DTCM
+// (backdoor), the exit code, that the fetch had to wait for the data port at
+// the ITCM at least once, and with "BOTH" that both CPUs requested the
+// crossbar in the same cycle at least once.
 // ============================================================================
 module cv32_smoke_tb #(
    parameter string Cpu = "CV32E40P"   // "CV32E40P" or "BOTH"
@@ -51,11 +55,14 @@ module cv32_smoke_tb #(
    // ------------------------------------------------------------------------
    // Programs (checked against the GNU assembler, -march=rv32imc_zfinx)
    // ------------------------------------------------------------------------
-   localparam logic [31:0] CV32_PROG [17] = '{
+   localparam logic [31:0] CV32_PROG [21] = '{
       32'h3fc00537,  // lui    a0, 0x3fc00       a0 = 0x3fc0_0000 = 1.5
-      32'h401005b7,  // lui    a1, 0x40100       a1 = 0x4010_0000 = 2.25
+      32'h30000437,  // lui    s0, 0x30000       s0 = 0x3000_0000 (ITCM)
+      32'h08042583,  // lw     a1, 0x80(s0)      ITCM read: a1 = 2.25 = 0x4010_0000
       32'h00b50653,  // fadd.s a2, a0, a1, rne   a2 = 3.75   = 0x4070_0000
       32'h10b606d3,  // fmul.s a3, a2, a1, rne   a3 = 8.4375 = 0x4107_0000
+      32'h08d42223,  // sw     a3, 0x84(s0)      ITCM write
+      32'h08442683,  // lw     a3, 0x84(s0)      ITCM read back
       32'h301002b7,  // lui    t0, 0x30100       t0 = 0x3010_0000 (DTCM)
       32'h00d2a023,  // sw     a3, 0(t0)         DTCM write
       32'h0002a703,  // lw     a4, 0(t0)         DTCM read
@@ -66,10 +73,13 @@ module cv32_smoke_tb #(
       32'hfff38393,  // addi   t2, t2, -1
       32'hfe039ae3,  // bne    t2, x0, loop
       32'h20000e37,  // lui    t3, 0x20000       t3 = 0x2000_0000 (console)
-      32'h40d78833,  // sub    a6, a5, a3        0 if SRAM read = FPU result
+      32'h410708b7,  // lui    a7, 0x41070       a7 = 8.4375 (expected result)
+      32'h41178833,  // sub    a6, a5, a7        0 if the whole chain was right
       32'h010e2223,  // sw     a6, 4(t3)         exit code
       32'h0000006f   // j      .
    };
+   localparam int unsigned CONST_WORD = 32'h80 / 4;    // ITCM word with 2.25
+   localparam int unsigned ITCM_WORD  = 32'h84 / 4;    // ITCM word written by sw
 
    localparam logic [31:0] PICO_PROG [9] = '{
       32'h123452b7,  // lui    t0, 0x12345
@@ -106,6 +116,12 @@ module cv32_smoke_tb #(
 	   first_fetch <= i_soc.g_cv32.i_cpu_cv32e40p.instr_addr;
 	end
 
+      // cycles in which the fetch and the data port both want the ITCM
+      int unsigned itcm_conflict = 0;
+      always @(posedge clk)
+        if (rst_n && i_soc.g_cv32.i_cpu_cv32e40p.instr_req && i_soc.g_cv32.i_cpu_cv32e40p.itcm_d_go)
+          itcm_conflict <= itcm_conflict + 1;
+
       // with "BOTH": cycles in which both CPUs request the crossbar
       int unsigned both_req = 0;
       if (Cpu == "BOTH") begin : g_both
@@ -138,7 +154,10 @@ module cv32_smoke_tb #(
 	 #1 rst_n = 1'b0;
 
 	 // programs into the memories during the reset (backdoor)
-	 foreach (CV32_PROG[i]) i_soc.g_cv32.i_cpu_cv32e40p.imem[i] = CV32_PROG[i];
+	 foreach (CV32_PROG[i]) i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[i] = CV32_PROG[i];
+	 i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[CONST_WORD] = 32'h4010_0000;   // 2.25
+	 i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[ITCM_WORD]  = '0;
+	 i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[0]          = '0;
 	 foreach (i_soc.i_ram_exec_slave_0.i_sram.mem[i]) i_soc.i_ram_exec_slave_0.i_sram.mem[i] = '0;
 	 if (Cpu == "BOTH")
 	   for (int i = 0; i < $size(PICO_PROG); i += 2)
@@ -164,7 +183,14 @@ module cv32_smoke_tb #(
 	   check("CV32E40P exit code", i_soc.g_cv32.i_cpu_cv32e40p.sim_exit_code, 32'd0);
 	 check("CV32E40P first fetch", first_fetch, 32'h3000_0000);
 	 check("CV32E40P register a2 (fadd.s)", i_soc.g_cv32.i_cpu_cv32e40p.i_core.core_i.id_stage_i.register_file_i.mem[12], FADD_RES);
-	 check("CV32E40P DTCM word 0 (fmul.s)", i_soc.g_cv32.i_cpu_cv32e40p.dmem[0], FMUL_RES);
+	 check("CV32E40P ITCM 0x3000_0084 (fmul.s)", i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[ITCM_WORD], FMUL_RES);
+	 check("CV32E40P DTCM word 0", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[0], FMUL_RES);
+	 if (itcm_conflict > 0)
+	   $display(">>>[CV32_TB] ok    fetch waited for the data port      %0d cycles", itcm_conflict);
+	 else begin
+	    $display(">>>[CV32_TB] ERROR the fetch never met the data port at the ITCM");
+	    errors++;
+	 end
 	 w = i_soc.i_ram_data_slave_3.i_sram.mem[CV32_WORD][31:0];
 	 check("data SRAM 0x1000_0100 (CV32E40P)", w, FMUL_RES);
 	 if (Cpu == "BOTH") begin

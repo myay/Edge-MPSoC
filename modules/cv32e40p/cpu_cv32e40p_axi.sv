@@ -6,7 +6,7 @@
 //
 //   0x3000_0000  ITCM (ITCM_BYTES): code and constants; the instruction port
 //                fetches only from here (single cycle), the data port reads
-//                and writes it too (constants)
+//                and writes it too (constants; then the fetch waits a cycle)
 //   0x3010_0000  DTCM (DTCM_BYTES): data, stacks (single cycle)
 //   other        AXI master (SoC crossbar): SRAMs, NPU and peripheral
 //                registers; one access at a time (32-bit data on the 64-bit
@@ -22,8 +22,10 @@
 // timer interrupt (irq 7) is 0. Boot at the ITCM; the core starts when
 // fetch_en_i is 1.
 //
-// ITCM contents: ItcmInit ($readmemh, one 32-bit word per line; "" = none),
-// or a testbench writes the arrays imem / dmem through the backdoor.
+// ITCM and DTCM are sram_behavioral instances (i_itcm, i_dtcm), single port.
+// The ITCM has an arbiter in front (fetch and data port; the data port goes
+// first). ITCM contents: ItcmInit ($readmemh, one 32-bit word per line;
+// "" = none), or a testbench writes i_itcm.mem / i_dtcm.mem (backdoor).
 //
 // Simulation only: writes to 0x2000_0000 (one character) and 0x2000_0004
 // (exit code, 0 = pass) form a console (as for the PicoRV32); they also go
@@ -115,54 +117,89 @@ module cpu_cv32e40p_axi #(
    assign d_axi  = !d_itcm && !d_dtcm;
 
    // ------------------------------------------------------------------------
-   // ITCM: instruction read port and data port (dual port); DTCM
+   // Local memories: two single-port SRAMs (sram_behavioral, the same model
+   // as the SoC SRAMs; the ASIC or FPGA flow can swap in a memory macro)
+   //
+   //   ITCM  two users: instruction fetch and data port (constants). A small
+   //         arbiter decides per cycle: the data port goes first, the fetch
+   //         waits one cycle (instr_gnt = 0). Later a third input (program
+   //         loading over a slave port) can be added here.
+   //   DTCM  one user: the data port.
+   //
+   // A data access is granted at once and answered one cycle later; it waits
+   // while an AXI access is open, so that the answers stay in order.
    // ------------------------------------------------------------------------
-   logic [31:0] imem [ITCM_BYTES / 4];
-   logic [31:0] dmem [DTCM_BYTES / 4];
-   logic [31:0] i_rd_q;
-   logic        i_rv_q;
-
-   initial if (ItcmInit != "") $readmemh(ItcmInit, imem);
-
-   // instruction port: always granted, data one cycle later
-   assign instr_gnt    = instr_req;
-   assign instr_rvalid = i_rv_q;
-   assign instr_rdata  = i_rd_q;
-   always_ff @(posedge clk_i or negedge rst_ni)
-     if (!rst_ni) i_rv_q <= 1'b0;
-     else         i_rv_q <= instr_req;
-   always_ff @(posedge clk_i)
-     if (instr_req) i_rd_q <= imem[instr_addr[IAW+1:2]];
-
-   // ------------------------------------------------------------------------
-   // Local accesses (ITCM, DTCM): granted at once, data next cycle
-   // ------------------------------------------------------------------------
-   logic        loc_go, loc_rv_q;
-   logic [31:0] loc_rd_q;
+   logic        loc_go, loc_rv_q, loc_itcm_q;
    logic        ax_busy_q, ax_rv_q;
    logic [31:0] ax_rd_q;
+   logic        itcm_d_go, dtcm_go;   // data port to the ITCM / the DTCM
+   logic        i_rv_q;
 
-   assign loc_go = data_req && !d_axi && !ax_busy_q;
+   assign loc_go    = data_req && !d_axi && !ax_busy_q;
+   assign itcm_d_go = loc_go && d_itcm;
+   assign dtcm_go   = loc_go && d_dtcm;
 
+   // ITCM arbiter: the data port first, the fetch otherwise
+   assign instr_gnt = instr_req && !itcm_d_go;
+
+   logic           itcm_req, itcm_we;
+   logic [IAW-1:0] itcm_addr;
+   logic [31:0]    itcm_wdata, itcm_rdata;
+   logic [3:0]     itcm_be;
+
+   assign itcm_req   = itcm_d_go || instr_gnt;
+   assign itcm_we    = itcm_d_go && data_we;
+   assign itcm_addr  = itcm_d_go ? data_addr[IAW+1:2] : instr_addr[IAW+1:2];
+   assign itcm_wdata = data_wdata;
+   assign itcm_be    = data_be;
+
+   sram_behavioral #(
+      .DataWidth ( 32             ),
+      .MemDepth  ( ITCM_BYTES / 4 ),
+      .InitFile  ( ItcmInit       )
+   ) i_itcm (
+      .clk_i    ( clk_i      ),
+      .rst_ni   ( rst_ni     ),
+      .req_i    ( itcm_req   ),
+      .we_i     ( itcm_we    ),
+      .addr_i   ( itcm_addr  ),
+      .wdata_i  ( itcm_wdata ),
+      .be_i     ( itcm_be    ),
+      .rvalid_o (            ),   // own valid flags below (fetch or data)
+      .rdata_o  ( itcm_rdata )
+   );
+
+   logic [31:0] dtcm_rdata;
+
+   sram_behavioral #(
+      .DataWidth ( 32             ),
+      .MemDepth  ( DTCM_BYTES / 4 )
+   ) i_dtcm (
+      .clk_i    ( clk_i              ),
+      .rst_ni   ( rst_ni             ),
+      .req_i    ( dtcm_go            ),
+      .we_i     ( data_we            ),
+      .addr_i   ( data_addr[DAW+1:2] ),
+      .wdata_i  ( data_wdata         ),
+      .be_i     ( data_be            ),
+      .rvalid_o (                    ),
+      .rdata_o  ( dtcm_rdata         )
+   );
+
+   // answers one cycle later: whose request was it?
    always_ff @(posedge clk_i or negedge rst_ni)
-     if (!rst_ni) loc_rv_q <= 1'b0;
-     else         loc_rv_q <= loc_go;
+     if (!rst_ni) begin
+        i_rv_q     <= 1'b0;
+        loc_rv_q   <= 1'b0;
+        loc_itcm_q <= 1'b0;
+     end else begin
+        i_rv_q     <= instr_gnt;
+        loc_rv_q   <= loc_go;
+        if (loc_go) loc_itcm_q <= d_itcm;
+     end
 
-   always_ff @(posedge clk_i) begin
-      if (loc_go) begin
-         if (d_itcm) begin
-            if (data_we) begin
-               for (int b = 0; b < 4; b++)
-                 if (data_be[b]) imem[data_addr[IAW+1:2]][8*b +: 8] <= data_wdata[8*b +: 8];
-            end else loc_rd_q <= imem[data_addr[IAW+1:2]];
-         end else begin
-            if (data_we) begin
-               for (int b = 0; b < 4; b++)
-                 if (data_be[b]) dmem[data_addr[DAW+1:2]][8*b +: 8] <= data_wdata[8*b +: 8];
-            end else loc_rd_q <= dmem[data_addr[DAW+1:2]];
-         end
-      end
-   end
+   assign instr_rvalid = i_rv_q;
+   assign instr_rdata  = itcm_rdata;
 
    // ------------------------------------------------------------------------
    // AXI accesses: OBI -> AXI4-Lite (one at a time) -> AXI4
@@ -246,7 +283,7 @@ module cpu_cv32e40p_axi #(
    // ------------------------------------------------------------------------
    assign data_gnt    = loc_go || ax_go;
    assign data_rvalid = loc_rv_q || ax_rv_q;
-   assign data_rdata  = loc_rv_q ? loc_rd_q : ax_rd_q;
+   assign data_rdata  = !loc_rv_q ? ax_rd_q : loc_itcm_q ? itcm_rdata : dtcm_rdata;
 
 `ifndef SYNTHESIS
    // ------------------------------------------------------------------------
