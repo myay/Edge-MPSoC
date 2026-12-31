@@ -17,7 +17,8 @@
 // (cpu_cv32e40p_axi.sv). With "CV32E40P" and "BOTH" the crossbar gets two
 // more targets: 4 the TCM slave port (the other masters reach the ITCM
 // 0x3000_0000 and the DTCM 0x3010_0000, e.g. to load a program) and 5 the
-// CV32E40P control registers (0x4002_0000: start, reset, status). The
+// CV32E40P control registers (0x4002_0000: start, reset, status,
+// doorbells; with "BOTH" the doorbell to the PicoRV32 is its irq[5]). The
 // CV32E40P stays stopped after the reset until REG_CTRL.fetch_en = 1 (or
 // Cv32FetchEn = 1). With "PICORV32" the crossbar is unchanged (4 targets).
 // =========================================================================
@@ -279,10 +280,11 @@ module soc #(
 `endif
 
    // interrupts of the peripherals: irq[3] NPU job done, irq[4] data
-   // sampler done (irq[2:0] are internal to PicoRV32)
-   logic	  npu_irq, ds_irq;
+   // sampler done, irq[5] CV32E40P doorbell (Cpu = "BOTH"; irq[2:0] are
+   // internal to PicoRV32)
+   logic	  npu_irq, ds_irq, cv32_db_irq;
    logic [31:0]	  cpu_irq;
-   assign cpu_irq = {27'b0, ds_irq, npu_irq, 3'b0};
+   assign cpu_irq = {26'b0, (Cpu == "BOTH") && cv32_db_irq, ds_irq, npu_irq, 3'b0};
 
    // PicoRV32: runs with "PICORV32" and "BOTH"; with "CV32E40P" it stays in
    // reset and its port is cut off (port 3 belongs to the CV32E40P)
@@ -296,7 +298,8 @@ module soc #(
 		      .axi_resp_t      ( slv_resp_t ),
 		      .axi_lite_req_t  ( axi_lite_req_t ),
 		      .axi_lite_resp_t ( axi_lite_resp_t ),
-		      .AxiDataWidth    ( SocDataWidth )
+		      .AxiDataWidth    ( SocDataWidth ),
+		      .Irq5            ( Cpu == "BOTH" )
 		      ) i_cpu_picorv32 (
 					.clk        ( clk_i ),
 					.resetn     ( rst_ni && PicoOn ),
@@ -356,10 +359,12 @@ module soc #(
 					   .tcm_req_i  ( mst_reqs[4] ),
 					   .tcm_resp_o ( mst_resps[4] ),
 					   .ctrl_req_i  ( mst_reqs[5] ),
-					   .ctrl_resp_o ( mst_resps[5] )
+					   .ctrl_resp_o ( mst_resps[5] ),
+					   .db_host_irq_o ( cv32_db_irq )
 					   );
    end else begin : g_no_cv32_req
-      assign cv32_req = '0;
+      assign cv32_req    = '0;
+      assign cv32_db_irq = 1'b0;
    end
 
    // =========================================================================

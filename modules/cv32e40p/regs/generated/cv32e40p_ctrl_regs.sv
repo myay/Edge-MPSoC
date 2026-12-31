@@ -7,7 +7,7 @@ module cv32e40p_ctrl_regs (
 
         output logic s_axil_awready,
         input wire s_axil_awvalid,
-        input wire [2:0] s_axil_awaddr,
+        input wire [4:0] s_axil_awaddr,
         input wire [2:0] s_axil_awprot,
         output logic s_axil_wready,
         input wire s_axil_wvalid,
@@ -18,7 +18,7 @@ module cv32e40p_ctrl_regs (
         output logic [1:0] s_axil_bresp,
         output logic s_axil_arready,
         input wire s_axil_arvalid,
-        input wire [2:0] s_axil_araddr,
+        input wire [4:0] s_axil_araddr,
         input wire [2:0] s_axil_arprot,
         input wire s_axil_rready,
         output logic s_axil_rvalid,
@@ -34,7 +34,7 @@ module cv32e40p_ctrl_regs (
     //--------------------------------------------------------------------------
     logic cpuif_req;
     logic cpuif_req_is_wr;
-    logic [2:0] cpuif_addr;
+    logic [4:0] cpuif_addr;
     logic [31:0] cpuif_wr_data;
     logic [31:0] cpuif_wr_biten;
     logic cpuif_req_stall_wr;
@@ -51,10 +51,10 @@ module cv32e40p_ctrl_regs (
     logic [1:0] axil_n_in_flight;
     logic axil_prev_was_rd;
     logic axil_arvalid;
-    logic [2:0] axil_araddr;
+    logic [4:0] axil_araddr;
     logic axil_ar_accept;
     logic axil_awvalid;
-    logic [2:0] axil_awaddr;
+    logic [4:0] axil_awaddr;
     logic axil_wvalid;
     logic [31:0] axil_wdata;
     logic [3:0] axil_wstrb;
@@ -132,17 +132,17 @@ module cv32e40p_ctrl_regs (
             if(axil_arvalid && !axil_prev_was_rd) begin
                 cpuif_req = '1;
                 cpuif_req_is_wr = '0;
-                cpuif_addr = {axil_araddr[2:2], 2'b0};
+                cpuif_addr = {axil_araddr[4:2], 2'b0};
                 if(!cpuif_req_stall_rd) axil_ar_accept = '1;
             end else if(axil_awvalid && axil_wvalid) begin
                 cpuif_req = '1;
                 cpuif_req_is_wr = '1;
-                cpuif_addr = {axil_awaddr[2:2], 2'b0};
+                cpuif_addr = {axil_awaddr[4:2], 2'b0};
                 if(!cpuif_req_stall_wr) axil_aw_accept = '1;
             end else if(axil_arvalid) begin
                 cpuif_req = '1;
                 cpuif_req_is_wr = '0;
-                cpuif_addr = {axil_araddr[2:2], 2'b0};
+                cpuif_addr = {axil_araddr[4:2], 2'b0};
                 if(!cpuif_req_stall_rd) axil_ar_accept = '1;
             end
         end
@@ -227,10 +227,14 @@ module cv32e40p_ctrl_regs (
     typedef struct {
         logic REG_CTRL;
         logic REG_STATUS;
+        logic REG_DB_CV32;
+        logic REG_DB_CV32_SET;
+        logic REG_DB_PICO;
+        logic REG_DB_PICO_SET;
     } decoded_reg_strb_t;
     decoded_reg_strb_t decoded_reg_strb;
     logic decoded_err;
-    logic [2:0] decoded_addr;
+    logic [4:0] decoded_addr;
     logic decoded_req;
     logic decoded_req_is_wr;
     logic [31:0] decoded_wr_data;
@@ -241,8 +245,12 @@ module cv32e40p_ctrl_regs (
         automatic logic is_valid_rw;
         is_valid_addr = '1; // No valid address check
         is_valid_rw = '1; // No valid RW check
-        decoded_reg_strb.REG_CTRL = cpuif_req_masked & (cpuif_addr == 3'h0);
-        decoded_reg_strb.REG_STATUS = cpuif_req_masked & (cpuif_addr == 3'h4) & !cpuif_req_is_wr;
+        decoded_reg_strb.REG_CTRL = cpuif_req_masked & (cpuif_addr == 5'h0);
+        decoded_reg_strb.REG_STATUS = cpuif_req_masked & (cpuif_addr == 5'h4) & !cpuif_req_is_wr;
+        decoded_reg_strb.REG_DB_CV32 = cpuif_req_masked & (cpuif_addr == 5'h8);
+        decoded_reg_strb.REG_DB_CV32_SET = cpuif_req_masked & (cpuif_addr == 5'hc) & cpuif_req_is_wr;
+        decoded_reg_strb.REG_DB_PICO = cpuif_req_masked & (cpuif_addr == 5'h10);
+        decoded_reg_strb.REG_DB_PICO_SET = cpuif_req_masked & (cpuif_addr == 5'h14) & cpuif_req_is_wr;
         decoded_err = '0;
     end
 
@@ -267,6 +275,30 @@ module cv32e40p_ctrl_regs (
                 logic load_next;
             } core_reset;
         } REG_CTRL;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } pending;
+        } REG_DB_CV32;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } set;
+        } REG_DB_CV32_SET;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } pending;
+        } REG_DB_PICO;
+        struct {
+            struct {
+                logic next;
+                logic load_next;
+            } set;
+        } REG_DB_PICO_SET;
     } field_combo_t;
     field_combo_t field_combo;
 
@@ -279,6 +311,26 @@ module cv32e40p_ctrl_regs (
                 logic value;
             } core_reset;
         } REG_CTRL;
+        struct {
+            struct {
+                logic value;
+            } pending;
+        } REG_DB_CV32;
+        struct {
+            struct {
+                logic value;
+            } set;
+        } REG_DB_CV32_SET;
+        struct {
+            struct {
+                logic value;
+            } pending;
+        } REG_DB_PICO;
+        struct {
+            struct {
+                logic value;
+            } set;
+        } REG_DB_PICO_SET;
     } field_storage_t;
     field_storage_t field_storage;
 
@@ -328,6 +380,110 @@ module cv32e40p_ctrl_regs (
         end
     end
     assign hwif_out.REG_CTRL.core_reset.value = field_storage.REG_CTRL.core_reset.value;
+    // Field: cv32e40p_ctrl_regs.REG_DB_CV32.pending
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_DB_CV32.pending.value;
+        load_next_c = '0;
+        if(hwif_in.REG_DB_CV32.pending.hwset) begin // HW Set
+            next_c = '1;
+            load_next_c = '1;
+        end else if(decoded_reg_strb.REG_DB_CV32 && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_DB_CV32.pending.value & ~(decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
+            load_next_c = '1;
+        end
+        field_combo.REG_DB_CV32.pending.next = next_c;
+        field_combo.REG_DB_CV32.pending.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_DB_CV32.pending.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_DB_CV32.pending.load_next) begin
+                field_storage.REG_DB_CV32.pending.value <= field_combo.REG_DB_CV32.pending.next;
+            end
+        end
+    end
+    assign hwif_out.REG_DB_CV32.pending.value = field_storage.REG_DB_CV32.pending.value;
+    // Field: cv32e40p_ctrl_regs.REG_DB_CV32_SET.set
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_DB_CV32_SET.set.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_DB_CV32_SET && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.REG_DB_CV32_SET.set.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
+            load_next_c = '1;
+        end else begin // singlepulse clears back to 0
+            next_c = '0;
+            load_next_c = '1;
+        end
+        field_combo.REG_DB_CV32_SET.set.next = next_c;
+        field_combo.REG_DB_CV32_SET.set.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_DB_CV32_SET.set.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_DB_CV32_SET.set.load_next) begin
+                field_storage.REG_DB_CV32_SET.set.value <= field_combo.REG_DB_CV32_SET.set.next;
+            end
+        end
+    end
+    assign hwif_out.REG_DB_CV32_SET.set.value = field_storage.REG_DB_CV32_SET.set.value;
+    // Field: cv32e40p_ctrl_regs.REG_DB_PICO.pending
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_DB_PICO.pending.value;
+        load_next_c = '0;
+        if(hwif_in.REG_DB_PICO.pending.hwset) begin // HW Set
+            next_c = '1;
+            load_next_c = '1;
+        end else if(decoded_reg_strb.REG_DB_PICO && decoded_req_is_wr) begin // SW write 1 clear
+            next_c = field_storage.REG_DB_PICO.pending.value & ~(decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
+            load_next_c = '1;
+        end
+        field_combo.REG_DB_PICO.pending.next = next_c;
+        field_combo.REG_DB_PICO.pending.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_DB_PICO.pending.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_DB_PICO.pending.load_next) begin
+                field_storage.REG_DB_PICO.pending.value <= field_combo.REG_DB_PICO.pending.next;
+            end
+        end
+    end
+    assign hwif_out.REG_DB_PICO.pending.value = field_storage.REG_DB_PICO.pending.value;
+    // Field: cv32e40p_ctrl_regs.REG_DB_PICO_SET.set
+    always_comb begin
+        automatic logic [0:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_DB_PICO_SET.set.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_DB_PICO_SET && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.REG_DB_PICO_SET.set.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
+            load_next_c = '1;
+        end else begin // singlepulse clears back to 0
+            next_c = '0;
+            load_next_c = '1;
+        end
+        field_combo.REG_DB_PICO_SET.set.next = next_c;
+        field_combo.REG_DB_PICO_SET.set.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(rst) begin
+            field_storage.REG_DB_PICO_SET.set.value <= 1'h0;
+        end else begin
+            if(field_combo.REG_DB_PICO_SET.set.load_next) begin
+                field_storage.REG_DB_PICO_SET.set.value <= field_combo.REG_DB_PICO_SET.set.next;
+            end
+        end
+    end
+    assign hwif_out.REG_DB_PICO_SET.set.value = field_storage.REG_DB_PICO_SET.set.value;
 
     //--------------------------------------------------------------------------
     // Write response
@@ -340,7 +496,7 @@ module cv32e40p_ctrl_regs (
     // Readback
     //--------------------------------------------------------------------------
 
-    logic [2:0] rd_mux_addr;
+    logic [4:0] rd_mux_addr;
     assign rd_mux_addr = decoded_addr;
 
     logic readback_err;
@@ -349,13 +505,19 @@ module cv32e40p_ctrl_regs (
     always_comb begin
         automatic logic [31:0] readback_data_var;
         readback_data_var = '0;
-        if(rd_mux_addr == 3'h0) begin
+        if(rd_mux_addr == 5'h0) begin
             readback_data_var[0] = field_storage.REG_CTRL.fetch_en.value;
             readback_data_var[1] = field_storage.REG_CTRL.core_reset.value;
         end
-        if(rd_mux_addr == 3'h4) begin
+        if(rd_mux_addr == 5'h4) begin
             readback_data_var[0] = hwif_in.REG_STATUS.in_reset.next;
             readback_data_var[1] = hwif_in.REG_STATUS.sleep.next;
+        end
+        if(rd_mux_addr == 5'h8) begin
+            readback_data_var[0] = field_storage.REG_DB_CV32.pending.value;
+        end
+        if(rd_mux_addr == 5'h10) begin
+            readback_data_var[0] = field_storage.REG_DB_PICO.pending.value;
         end
         readback_data = readback_data_var;
         readback_done = decoded_req & ~decoded_req_is_wr;

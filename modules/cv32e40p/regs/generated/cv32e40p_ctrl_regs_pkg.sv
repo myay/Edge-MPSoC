@@ -4,8 +4,8 @@
 package cv32e40p_ctrl_regs_pkg;
 
     localparam CV32E40P_CTRL_REGS_DATA_WIDTH = 32;
-    localparam CV32E40P_CTRL_REGS_MIN_ADDR_WIDTH = 3;
-    localparam CV32E40P_CTRL_REGS_SIZE = 'h8;
+    localparam CV32E40P_CTRL_REGS_MIN_ADDR_WIDTH = 5;
+    localparam CV32E40P_CTRL_REGS_SIZE = 'h18;
 
     typedef struct {
         logic next;
@@ -21,7 +21,25 @@ package cv32e40p_ctrl_regs_pkg;
     } cv32e40p_ctrl_regs__REG_STATUS__in_t;
 
     typedef struct {
+        logic hwset;
+    } cv32e40p_ctrl_regs__REG_DB_CV32__pending__in_t;
+
+    typedef struct {
+        cv32e40p_ctrl_regs__REG_DB_CV32__pending__in_t pending;
+    } cv32e40p_ctrl_regs__REG_DB_CV32__in_t;
+
+    typedef struct {
+        logic hwset;
+    } cv32e40p_ctrl_regs__REG_DB_PICO__pending__in_t;
+
+    typedef struct {
+        cv32e40p_ctrl_regs__REG_DB_PICO__pending__in_t pending;
+    } cv32e40p_ctrl_regs__REG_DB_PICO__in_t;
+
+    typedef struct {
         cv32e40p_ctrl_regs__REG_STATUS__in_t REG_STATUS;
+        cv32e40p_ctrl_regs__REG_DB_CV32__in_t REG_DB_CV32;
+        cv32e40p_ctrl_regs__REG_DB_PICO__in_t REG_DB_PICO;
     } cv32e40p_ctrl_regs__in_t;
 
     typedef struct {
@@ -38,6 +56,42 @@ package cv32e40p_ctrl_regs_pkg;
     } cv32e40p_ctrl_regs__REG_CTRL__out_t;
 
     typedef struct {
+        logic value;
+    } cv32e40p_ctrl_regs__REG_DB_CV32__pending__out_t;
+
+    typedef struct {
+        cv32e40p_ctrl_regs__REG_DB_CV32__pending__out_t pending;
+    } cv32e40p_ctrl_regs__REG_DB_CV32__out_t;
+
+    typedef struct {
+        logic value;
+    } cv32e40p_ctrl_regs__REG_DB_CV32_SET__set__out_t;
+
+    typedef struct {
+        cv32e40p_ctrl_regs__REG_DB_CV32_SET__set__out_t set;
+    } cv32e40p_ctrl_regs__REG_DB_CV32_SET__out_t;
+
+    typedef struct {
+        logic value;
+    } cv32e40p_ctrl_regs__REG_DB_PICO__pending__out_t;
+
+    typedef struct {
+        cv32e40p_ctrl_regs__REG_DB_PICO__pending__out_t pending;
+    } cv32e40p_ctrl_regs__REG_DB_PICO__out_t;
+
+    typedef struct {
+        logic value;
+    } cv32e40p_ctrl_regs__REG_DB_PICO_SET__set__out_t;
+
+    typedef struct {
+        cv32e40p_ctrl_regs__REG_DB_PICO_SET__set__out_t set;
+    } cv32e40p_ctrl_regs__REG_DB_PICO_SET__out_t;
+
+    typedef struct {
         cv32e40p_ctrl_regs__REG_CTRL__out_t REG_CTRL;
+        cv32e40p_ctrl_regs__REG_DB_CV32__out_t REG_DB_CV32;
+        cv32e40p_ctrl_regs__REG_DB_CV32_SET__out_t REG_DB_CV32_SET;
+        cv32e40p_ctrl_regs__REG_DB_PICO__out_t REG_DB_PICO;
+        cv32e40p_ctrl_regs__REG_DB_PICO_SET__out_t REG_DB_PICO_SET;
     } cv32e40p_ctrl_regs__out_t;
 endpackage

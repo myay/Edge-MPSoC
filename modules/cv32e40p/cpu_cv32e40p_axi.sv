@@ -25,7 +25,8 @@
 //
 // Control port (ctrl_req_i): CV32E40P control and status registers
 // (regs/cv32e40p_ctrl_regs.rdl, PeakRDL): start the core (fetch_en), hold it
-// in reset (core_reset), and its state (in_reset, sleep). The core starts
+// in reset (core_reset), its state (in_reset, sleep), and two doorbells
+// (to the core: fast interrupt 16; to the host CPU: db_host_irq_o). The core starts
 // when fetch_en_i (e.g. a parameter of the SoC) or REG_CTRL.fetch_en is 1.
 // Only the core is reset by core_reset: the TCMs, both slave ports and the
 // AXI master port keep running, so an AXI access that was open at the reset
@@ -34,8 +35,12 @@
 // Core options: RV32IMC, COREV_PULP = 1 (PULP extensions: cv.cnt popcount,
 // post-increment loads, hardware loops), FPU = 1 with ZFINX = 1 (single
 // precision in the integer registers).
-// Interrupts: irq_i[11] machine external (level). There is no timer: the
-// timer interrupt (irq 7) is 0. Boot at the ITCM.
+// Interrupts (level): irq 11 machine external (ext_irq_i), irq 16 (first
+// fast interrupt) the doorbell REG_DB_CV32. There is no timer: the timer
+// interrupt (irq 7) is 0.
+// Memory layout of the ITCM: 0x3000_0000 vector table (mtvec, vectored:
+// exceptions at +0x00, interrupt i at +4*i, 32 entries), 0x3000_0080 boot
+// address (first instruction after the reset).
 //
 // ITCM and DTCM are sram_behavioral instances (i_itcm, i_dtcm), single port.
 // The ITCM has an arbiter in front (fetch and data port; the data port goes
@@ -75,8 +80,11 @@ module cpu_cv32e40p_axi #(
    input  tcm_req_t    tcm_req_i,     // slave port: crossbar -> ITCM/DTCM
    output tcm_resp_t   tcm_resp_o,
    input  tcm_req_t    ctrl_req_i,    // slave port: crossbar -> control registers
-   output tcm_resp_t   ctrl_resp_o
+   output tcm_resp_t   ctrl_resp_o,
+   output logic        db_host_irq_o  // doorbell to the host CPU (REG_DB_PICO.pending)
 );
+
+   localparam logic [31:0] BOOT_ADDR = ITCM_BASE + 32'h80;   // after the vector table
 
    localparam int unsigned IAW = $clog2(ITCM_BYTES / 4);
    localparam int unsigned DAW = $clog2(DTCM_BYTES / 4);
@@ -91,7 +99,9 @@ module cpu_cv32e40p_axi #(
    logic [31:0] data_addr, data_wdata, data_rdata;
    logic [31:0] irq;
 
-   assign irq = 32'(ext_irq_i) << 11;
+   logic db_cv32;       // doorbell to the core (REG_DB_CV32.pending)
+
+   assign irq = (32'(ext_irq_i) << 11) | (32'(db_cv32) << 16);
 
    logic core_rst_n;    // the core's own reset (control register, see below)
    logic core_fetch_en;
@@ -110,7 +120,7 @@ module cpu_cv32e40p_axi #(
       .rst_ni              ( core_rst_n   ),
       .pulp_clock_en_i     ( 1'b0         ),   // unused with COREV_CLUSTER = 0: tie to 0
       .scan_cg_en_i        ( 1'b0         ),
-      .boot_addr_i         ( ITCM_BASE    ),
+      .boot_addr_i         ( BOOT_ADDR    ),
       .mtvec_addr_i        ( ITCM_BASE    ),
       .dm_halt_addr_i      ( ITCM_BASE    ),
       .hart_id_i           ( 32'd0        ),
@@ -503,6 +513,16 @@ module cpu_cv32e40p_axi #(
 
    assign ctrl_hwif_in.REG_STATUS.in_reset.next = in_reset_q;
    assign ctrl_hwif_in.REG_STATUS.sleep.next    = core_sleep;
+
+   // ------------------------------------------------------------------------
+   // Doorbells: a write of 1 to REG_DB_*_SET gives a one-cycle pulse, which
+   // sets REG_DB_*.pending (set wins over a clear in the same cycle, so no
+   // ring is lost); pending is the interrupt until the receiver clears it
+   // ------------------------------------------------------------------------
+   assign ctrl_hwif_in.REG_DB_CV32.pending.hwset = ctrl_hwif_out.REG_DB_CV32_SET.set.value;
+   assign ctrl_hwif_in.REG_DB_PICO.pending.hwset = ctrl_hwif_out.REG_DB_PICO_SET.set.value;
+   assign db_cv32       = ctrl_hwif_out.REG_DB_CV32.pending.value;
+   assign db_host_irq_o = ctrl_hwif_out.REG_DB_PICO.pending.value;
 
 `ifndef SYNTHESIS
    // ------------------------------------------------------------------------

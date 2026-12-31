@@ -48,4 +48,55 @@ addrmap cv32e40p_ctrl_regs {
             hw=w; sw=r;
         } sleep[1:1] = 0;
     } REG_STATUS @0x4;
+
+    // =========================================================================
+    // DOORBELLS (one in each direction)
+    // =========================================================================
+    // A doorbell is a "please look" signal between the two CPUs; the data
+    // itself goes through memory (e.g. the DTCM). Flow:
+    //   sender     writes the data, then writes 1 to REG_DB_*_SET.set
+    //   receiver   gets an interrupt while REG_DB_*.pending = 1; it writes
+    //              1 to pending to clear it (W1C), then reads the data
+    // Order: the sender's data writes are done before its doorbell write
+    // (PicoRV32: one access at a time; CV32E40P: the crossbar keeps the
+    // order of writes with the same AXI ID, also to different targets).
+    //   to the CV32E40P   fast interrupt 16 (mcause 16, vector mtvec + 0x40)
+    //   to the PicoRV32   irq[5] (Cpu = "BOTH")
+    reg {
+        name = "Doorbell to the CV32E40P";
+        field {
+            name = "Pending";
+            desc = "1: the CV32E40P doorbell rang (interrupt 16 of the CV32E40P while 1). Set by REG_DB_CV32_SET; write 1 to clear.";
+            hw=r; sw=rw; woclr; hwset;
+            precedence = hw;   // a set in the same cycle as a clear wins (no lost ring)
+        } pending[0:0] = 0;
+    } REG_DB_CV32 @0x8;
+
+    reg {
+        name = "Doorbell to the CV32E40P: Set";
+        field {
+            name = "Set";
+            desc = "Write 1: ring the doorbell (REG_DB_CV32.pending = 1). Reads 0.";
+            hw=r; sw=w; singlepulse;
+        } set[0:0] = 0;
+    } REG_DB_CV32_SET @0xC;
+
+    reg {
+        name = "Doorbell to the PicoRV32";
+        field {
+            name = "Pending";
+            desc = "1: the PicoRV32 doorbell rang (PicoRV32 irq[5] while 1, Cpu = BOTH). Set by REG_DB_PICO_SET; write 1 to clear.";
+            hw=r; sw=rw; woclr; hwset;
+            precedence = hw;   // a set in the same cycle as a clear wins (no lost ring)
+        } pending[0:0] = 0;
+    } REG_DB_PICO @0x10;
+
+    reg {
+        name = "Doorbell to the PicoRV32: Set";
+        field {
+            name = "Set";
+            desc = "Write 1: ring the doorbell (REG_DB_PICO.pending = 1). Reads 0.";
+            hw=r; sw=w; singlepulse;
+        } set[0:0] = 0;
+    } REG_DB_PICO_SET @0x14;
 };
