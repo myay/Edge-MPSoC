@@ -7,3 +7,12 @@
 [submodule "deps/FreeRTOS-Kernel"]
 	path = deps/FreeRTOS-Kernel
 	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+[submodule "deps/cv32e40p"]
+	path = deps/cv32e40p
+	url = https://github.com/openhwgroup/cv32e40p.git
+[submodule "deps/obi"]
+	path = deps/obi
+	url = https://github.com/pulp-platform/obi.git
+[submodule "deps/axi_obi"]
+	path = deps/axi_obi
+	url = https://github.com/pulp-platform/axi_obi.git

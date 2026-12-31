@@ -4,6 +4,7 @@
 +incdir+./deps/common_cells/include
 // this repo
 +incdir+./include
++incdir+./deps/obi/include
       
  // pulp/axi stuff
 ./deps/axi/src/axi_pkg.sv
@@ -178,6 +179,72 @@
 ./modules/cpu_bfm/cpu_bfm.sv
 ./modules/picorv32/picorv32.v
 ./modules/picorv32/cpu_picorv32_axi.sv
+
+// cpu: CV32E40P (OpenHW Group) with its FPU (CVFPU), from
+// deps/cv32e40p/cv32e40p_fpu_manifest.flist without the common_cells it
+// vendors (the SoC has them, deps/common_cells), the tracer and the
+// testbench wrapper; the clock gate is the simulation model
++incdir+./deps/cv32e40p/rtl/include
++incdir+./deps/cv32e40p/rtl/../bhv
++incdir+./deps/cv32e40p/rtl/../bhv/include
++incdir+./deps/cv32e40p/rtl/../sva
+./deps/cv32e40p/rtl/include/cv32e40p_apu_core_pkg.sv
+./deps/cv32e40p/rtl/include/cv32e40p_fpu_pkg.sv
+./deps/cv32e40p/rtl/include/cv32e40p_pkg.sv
+./deps/cv32e40p/rtl/cv32e40p_if_stage.sv
+./deps/cv32e40p/rtl/cv32e40p_cs_registers.sv
+./deps/cv32e40p/rtl/cv32e40p_register_file_ff.sv
+./deps/cv32e40p/rtl/cv32e40p_load_store_unit.sv
+./deps/cv32e40p/rtl/cv32e40p_id_stage.sv
+./deps/cv32e40p/rtl/cv32e40p_aligner.sv
+./deps/cv32e40p/rtl/cv32e40p_decoder.sv
+./deps/cv32e40p/rtl/cv32e40p_compressed_decoder.sv
+./deps/cv32e40p/rtl/cv32e40p_fifo.sv
+./deps/cv32e40p/rtl/cv32e40p_prefetch_buffer.sv
+./deps/cv32e40p/rtl/cv32e40p_hwloop_regs.sv
+./deps/cv32e40p/rtl/cv32e40p_mult.sv
+./deps/cv32e40p/rtl/cv32e40p_int_controller.sv
+./deps/cv32e40p/rtl/cv32e40p_ex_stage.sv
+./deps/cv32e40p/rtl/cv32e40p_alu_div.sv
+./deps/cv32e40p/rtl/cv32e40p_alu.sv
+./deps/cv32e40p/rtl/cv32e40p_ff_one.sv
+./deps/cv32e40p/rtl/cv32e40p_popcnt.sv
+./deps/cv32e40p/rtl/cv32e40p_apu_disp.sv
+./deps/cv32e40p/rtl/cv32e40p_controller.sv
+./deps/cv32e40p/rtl/cv32e40p_obi_interface.sv
+./deps/cv32e40p/rtl/cv32e40p_prefetch_controller.sv
+./deps/cv32e40p/rtl/cv32e40p_sleep_unit.sv
+./deps/cv32e40p/rtl/cv32e40p_core.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_pkg.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/clk/rtl/gated_clk_cell.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_ctrl.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_ff1.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_pack_single.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_prepare.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_round_single.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_special.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_srt_single.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_top.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_dp.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_frbus.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_src_type.v
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_divsqrt_th_32.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_classifier.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_rounding.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_cast_multi.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_fma_multi.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_noncomp.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_opgroup_fmt_slice.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_opgroup_multifmt_slice.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_opgroup_block.sv
+./deps/cv32e40p/rtl/vendor/pulp_platform_fpnew/src/fpnew_top.sv
+./deps/cv32e40p/rtl/cv32e40p_fp_wrapper.sv
+./deps/cv32e40p/rtl/cv32e40p_top.sv
+./deps/cv32e40p/rtl/../bhv/cv32e40p_sim_clock_gate.sv
+// obi (pulp-platform/obi) and the OBI -> AXI bridge (pulp-platform/axi_obi)
+./deps/obi/src/obi_pkg.sv
+./deps/axi_obi/src/obi_to_axi.sv
+./modules/cv32e40p/cpu_cv32e40p_axi.sv
 
 // spi
 ./modules/spi/axi_spi_slave.sv
