@@ -2,6 +2,8 @@
 // ============================================================================
 // Firmware testbench: PicoRV32 runs a program from the Exec SRAM
 //   ./run_soc_tb.sh fw +FIRMWARE=firmware/build/boot_test.hex
+//   ./run_soc_tb.sh fw BOTH +FIRMWARE=firmware/build/cv32_host_test.hex
+//                      (two cores: the PicoRV32 loads and starts the CV32E40P)
 //   +FIRMWARE=<file>   program (firmware/Makefile, one 64-bit word per line),
 //                      loaded into the Exec SRAM during reset (backdoor)
 //   +MAX_CYCLES=<n>    limit (default 20 000 000 cycles)
@@ -10,7 +12,9 @@
 // code (cpu_picorv32_axi.sv): 0 = PASS. A CPU trap or the cycle limit is a
 // FAIL. The CPU BFM stays idle.
 // ============================================================================
-module soc_fw_tb;
+module soc_fw_tb #(
+   parameter string Cpu = "PICORV32"   // soc.sv CPU option ("BOTH": PicoRV32 and CV32E40P)
+);
 
    logic clk = 1'b0;
    logic rst_n = 1'b1;   // falls after 1 ns, see the initial block
@@ -19,7 +23,9 @@ module soc_fw_tb;
    logic [1:0] spi_mode;
    logic       spi_sdo0, spi_sdo1, spi_sdo2, spi_sdo3;
 
-   soc i_soc (
+   soc #(
+	 .Cpu ( Cpu )
+	 ) i_soc (
 	      .clk_i       ( clk ),
 	      .rst_ni      ( rst_n ),
 	      .test_mode_i ( 1'b0 ),

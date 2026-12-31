@@ -3,7 +3,9 @@
 import uvm_pkg::*;
 import test_pkg::*; // Import package containing tests and environment
 
-module soc_uvm_tb;
+module soc_uvm_tb #(
+   parameter string Cpu = "PICORV32"   // soc.sv CPU option (./run_soc_tb.sh uvm BOTH)
+);
    // ---------------------------
    // Clock & Reset Generation
    // ---------------------------
@@ -91,6 +93,7 @@ module soc_uvm_tb;
    // DUT Instantiation
    // ---------------------------
    soc #(
+	 .Cpu          ( Cpu ),
 	 .SocAddrWidth ( 32 ),
 	 .SocDataWidth ( 64 ),
 	 .SocIdWidth   ( 4  )

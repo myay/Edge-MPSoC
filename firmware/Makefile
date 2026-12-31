@@ -4,6 +4,9 @@
 #   make boot_test  bare-metal checks (startup, registers, DMAs, interrupts)
 #   make freertos_demo
 #   make cv32_worker     CV32E40P worker: build/cv32_worker.bin (its ITCM image)
+#   make cv32_host_test  two cores (Cpu = "BOTH"): the PicoRV32 loads and
+#                   starts the CV32E40P worker (cv32e40p/worker.c) and sends
+#                   it floating-point jobs
 # The .hex files hold one 64-bit word per line for $readmemh of the Exec
 # SRAM model; the testbenches load them with +FIRMWARE=<file>.
 # Toolchain: CROSS=riscv-none-elf- (xPack) or CROSS=riscv64-unknown-elf-
@@ -59,13 +62,17 @@ RTOS_SRC := $(COMMON_SRC) freertos/port/port.c freertos/port/portASM.S \
             $(RTOS)/tasks.c $(RTOS)/list.c $(RTOS)/queue.c \
             $(RTOS)/portable/MemMang/heap_4.c freertos/demo/main.c
 
-PROGRAMS := boot_test freertos_demo
+# PicoRV32 host of the CV32E40P worker: the worker image is in .rodata
+HOST_SRC := $(COMMON_SRC) tests/cv32_host_test.c cv32e40p/image.S
+
+PROGRAMS := boot_test freertos_demo cv32_host_test
 
 all: $(PROGRAMS:%=$(BUILD)/%.hex) $(BUILD)/cv32_worker.bin
 
 boot_test: $(BUILD)/boot_test.hex
 freertos_demo: $(BUILD)/freertos_demo.hex
 cv32_worker: $(BUILD)/cv32_worker.bin
+cv32_host_test: $(BUILD)/cv32_host_test.hex
 
 $(BUILD)/link.ld: $(COMMON)/link.ld.in Makefile | $(BUILD)
 	$(CC) -E -P -x c -DEXEC_SIZE=$(EXEC_SIZE) -DDATA_SIZE=$(DATA_SIZE) \
@@ -87,6 +94,9 @@ $(BUILD)/cv32_worker.elf: $(CV32_WORKER_SRC) $(BUILD)/cv32_link.ld $(COMMON)/cv3
 
 $(BUILD)/cv32_worker.bin: $(BUILD)/cv32_worker.elf
 	$(OBJCOPY) -O binary $< $@
+
+$(BUILD)/cv32_host_test.elf: $(HOST_SRC) $(BUILD)/link.ld $(BUILD)/cv32_worker.bin $(COMMON)/cv32_mailbox.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -DCV32_IMAGE='"$(BUILD)/cv32_worker.bin"' $(HOST_SRC) $(LIBS) -o $@
 
 $(BUILD)/%.hex: $(BUILD)/%.elf scripts/bin2hex64.py
 	$(OBJCOPY) -O binary $< $(BUILD)/$*.bin
