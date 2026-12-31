@@ -1,0 +1,51 @@
+// CV32E40P control and status registers (base 0x4002_0000)
+// Generate the register block (from this folder):
+//   peakrdl regblock cv32e40p_ctrl_regs.rdl -o generated/ --cpuif axi4-lite-flat
+addrmap cv32e40p_ctrl_regs {
+    name = "CV32E40P Control and Status Registers";
+
+    // =========================================================================
+    // CONTROL
+    // =========================================================================
+    // Software flow (e.g. the PicoRV32):
+    //   start      load the program into the ITCM (0x3000_0000), then write
+    //              fetch_en = 1: the core starts at the ITCM base
+    //   stop       write core_reset = 1 (the core is held in reset; the TCMs
+    //              keep their contents and stay reachable)
+    //   restart    with core_reset = 1: load the new program, then write
+    //              core_reset = 0 and fetch_en = 1
+    reg {
+        name = "Control";
+
+        field {
+            name = "Fetch Enable";
+            desc = "1: the core starts fetching at the ITCM base (0x3000_0000) when it is out of reset. Once the core has started, writing 0 does not stop it (CV32E40P): use core_reset.";
+            hw=r; sw=rw;
+        } fetch_en[0:0] = 0;
+
+        field {
+            name = "Core Reset";
+            desc = "1: hold the core in reset. The TCMs, their slave port and these registers keep running. Writing 0 releases the core (see REG_STATUS.in_reset).";
+            hw=r; sw=rw;
+        } core_reset[1:1] = 0;
+    } REG_CTRL @0x0;
+
+    // =========================================================================
+    // STATUS
+    // =========================================================================
+    reg {
+        name = "Status";
+
+        field {
+            name = "In Reset";
+            desc = "1 while the core is held in reset. After core_reset = 0 the release waits until no AXI access of the core is open any more (an answer of an access from before the reset must not reach the restarted core).";
+            hw=w; sw=r;
+        } in_reset[0:0] = 0;
+
+        field {
+            name = "Sleep";
+            desc = "1 while the core sleeps (WFI, core_sleep_o).";
+            hw=w; sw=r;
+        } sleep[1:1] = 0;
+    } REG_STATUS @0x4;
+};

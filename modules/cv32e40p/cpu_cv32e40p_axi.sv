@@ -23,12 +23,19 @@
 // accesses and does them one after the other (lower half first). It has the
 // highest priority at both TCMs: a core access to the same TCM waits a cycle.
 //
+// Control port (ctrl_req_i): CV32E40P control and status registers
+// (regs/cv32e40p_ctrl_regs.rdl, PeakRDL): start the core (fetch_en), hold it
+// in reset (core_reset), and its state (in_reset, sleep). The core starts
+// when fetch_en_i (e.g. a parameter of the SoC) or REG_CTRL.fetch_en is 1.
+// Only the core is reset by core_reset: the TCMs, both slave ports and the
+// AXI master port keep running, so an AXI access that was open at the reset
+// still completes (its answer is dropped).
+//
 // Core options: RV32IMC, COREV_PULP = 1 (PULP extensions: cv.cnt popcount,
 // post-increment loads, hardware loops), FPU = 1 with ZFINX = 1 (single
 // precision in the integer registers).
 // Interrupts: irq_i[11] machine external (level). There is no timer: the
-// timer interrupt (irq 7) is 0. Boot at the ITCM; the core starts when
-// fetch_en_i is 1.
+// timer interrupt (irq 7) is 0. Boot at the ITCM.
 //
 // ITCM and DTCM are sram_behavioral instances (i_itcm, i_dtcm), single port.
 // The ITCM has an arbiter in front (fetch and data port; the data port goes
@@ -44,8 +51,10 @@
 module cpu_cv32e40p_axi #(
    parameter type         axi_req_t       = logic,
    parameter type         axi_resp_t      = logic,
-   parameter type         tcm_req_t       = logic,   // TCM slave port (AXI4)
+   parameter type         tcm_req_t       = logic,   // TCM and control slave ports (AXI4)
    parameter type         tcm_resp_t      = logic,
+   parameter type         axi_lite_req_t  = logic,   // inside: control registers
+   parameter type         axi_lite_resp_t = logic,
    parameter int unsigned AxiDataWidth    = 64,
    parameter int unsigned AxiUserWidth    = 1,
    parameter int unsigned TcmIdWidth      = 8,       // AXI ID width of the slave port
@@ -59,12 +68,14 @@ module cpu_cv32e40p_axi #(
 ) (
    input  logic        clk_i,
    input  logic        rst_ni,
-   input  logic        fetch_en_i,
+   input  logic        fetch_en_i,    // start after the reset (or REG_CTRL.fetch_en)
    input  logic        ext_irq_i,     // machine external interrupt (level)
    output axi_req_t    axi_req_o,     // master port: core -> crossbar
    input  axi_resp_t   axi_resp_i,
    input  tcm_req_t    tcm_req_i,     // slave port: crossbar -> ITCM/DTCM
-   output tcm_resp_t   tcm_resp_o
+   output tcm_resp_t   tcm_resp_o,
+   input  tcm_req_t    ctrl_req_i,    // slave port: crossbar -> control registers
+   output tcm_resp_t   ctrl_resp_o
 );
 
    localparam int unsigned IAW = $clog2(ITCM_BYTES / 4);
@@ -82,6 +93,10 @@ module cpu_cv32e40p_axi #(
 
    assign irq = 32'(ext_irq_i) << 11;
 
+   logic core_rst_n;    // the core's own reset (control register, see below)
+   logic core_fetch_en;
+   logic core_sleep;
+
    cv32e40p_top #(
       .COREV_PULP       ( 1 ),
       .COREV_CLUSTER    ( 0 ),
@@ -92,8 +107,8 @@ module cpu_cv32e40p_axi #(
       .NUM_MHPMCOUNTERS ( 1 )
    ) i_core (
       .clk_i               ( clk_i        ),
-      .rst_ni              ( rst_ni       ),
-      .pulp_clock_en_i     ( 1'b1         ),
+      .rst_ni              ( core_rst_n   ),
+      .pulp_clock_en_i     ( 1'b0         ),   // unused with COREV_CLUSTER = 0: tie to 0
       .scan_cg_en_i        ( 1'b0         ),
       .boot_addr_i         ( ITCM_BASE    ),
       .mtvec_addr_i        ( ITCM_BASE    ),
@@ -120,8 +135,8 @@ module cpu_cv32e40p_axi #(
       .debug_havereset_o   (              ),
       .debug_running_o     (              ),
       .debug_halted_o      (              ),
-      .fetch_enable_i      ( fetch_en_i   ),
-      .core_sleep_o        (              )
+      .fetch_enable_i      ( core_fetch_en ),
+      .core_sleep_o        ( core_sleep    )
    );
 
    // ------------------------------------------------------------------------
@@ -394,6 +409,100 @@ module cpu_cv32e40p_axi #(
    assign data_gnt    = loc_go || ax_go;
    assign data_rvalid = loc_rv_q || obi_rsp.rvalid;
    assign data_rdata  = !loc_rv_q ? obi_rsp.r.rdata : loc_itcm_q ? itcm_rdata : dtcm_rdata;
+
+   // ------------------------------------------------------------------------
+   // Control registers: AXI4 -> AXI4-Lite -> PeakRDL register block (as in
+   // the data sampler)
+   // ------------------------------------------------------------------------
+   axi_lite_req_t  ctrl_axil_req;
+   axi_lite_resp_t ctrl_axil_resp;
+
+   axi_to_axi_lite #(
+      .AxiAddrWidth    ( 32              ),
+      .AxiDataWidth    ( AxiDataWidth    ),
+      .AxiIdWidth      ( TcmIdWidth      ),   // ID width behind the crossbar
+      .AxiUserWidth    ( AxiUserWidth    ),
+      .AxiMaxWriteTxns ( 2               ),
+      .AxiMaxReadTxns  ( 2               ),
+      .FullBW          ( 1'b0            ),
+      .FallThrough     ( 1'b1            ),
+      .full_req_t      ( tcm_req_t       ),
+      .full_resp_t     ( tcm_resp_t      ),
+      .lite_req_t      ( axi_lite_req_t  ),
+      .lite_resp_t     ( axi_lite_resp_t )
+   ) i_ctrl_axi_to_lite (
+      .clk_i      ( clk_i          ),
+      .rst_ni     ( rst_ni         ),
+      .test_i     ( 1'b0           ),
+      .slv_req_i  ( ctrl_req_i     ),
+      .slv_resp_o ( ctrl_resp_o    ),
+      .mst_req_o  ( ctrl_axil_req  ),
+      .mst_resp_i ( ctrl_axil_resp )
+   );
+
+   localparam int unsigned CAW = cv32e40p_ctrl_regs_pkg::CV32E40P_CTRL_REGS_MIN_ADDR_WIDTH;
+
+   cv32e40p_ctrl_regs_pkg::cv32e40p_ctrl_regs__in_t  ctrl_hwif_in;
+   cv32e40p_ctrl_regs_pkg::cv32e40p_ctrl_regs__out_t ctrl_hwif_out;
+   logic [31:0] ctrl_rdata;
+
+   cv32e40p_ctrl_regs i_ctrl_regs (
+      .clk            ( clk_i                              ),
+      .rst            ( !rst_ni                            ),
+      .s_axil_awready ( ctrl_axil_resp.aw_ready            ),
+      .s_axil_awvalid ( ctrl_axil_req.aw_valid             ),
+      .s_axil_awaddr  ( ctrl_axil_req.aw.addr[CAW-1:0]     ),
+      .s_axil_awprot  ( ctrl_axil_req.aw.prot              ),
+      .s_axil_wready  ( ctrl_axil_resp.w_ready             ),
+      .s_axil_wvalid  ( ctrl_axil_req.w_valid              ),
+      // 32-bit registers on the 64-bit bus: take the half whose strobes are
+      // set (a CPU writes a word at an address with bit 2 set into the upper
+      // half), as in the data sampler
+      .s_axil_wdata   ( (ctrl_axil_req.w.strb[3:0] != 4'h0) ? ctrl_axil_req.w.data[31:0]
+                                                            : ctrl_axil_req.w.data[63:32] ),
+      .s_axil_wstrb   ( ctrl_axil_req.w.strb[3:0] | ctrl_axil_req.w.strb[7:4] ),
+      .s_axil_bready  ( ctrl_axil_req.b_ready              ),
+      .s_axil_bvalid  ( ctrl_axil_resp.b_valid             ),
+      .s_axil_bresp   ( ctrl_axil_resp.b.resp              ),
+      .s_axil_arready ( ctrl_axil_resp.ar_ready            ),
+      .s_axil_arvalid ( ctrl_axil_req.ar_valid             ),
+      .s_axil_araddr  ( ctrl_axil_req.ar.addr[CAW-1:0]     ),
+      .s_axil_arprot  ( ctrl_axil_req.ar.prot              ),
+      .s_axil_rready  ( ctrl_axil_req.r_ready              ),
+      .s_axil_rvalid  ( ctrl_axil_resp.r_valid             ),
+      .s_axil_rdata   ( ctrl_rdata                         ),
+      .s_axil_rresp   ( ctrl_axil_resp.r.resp              ),
+      .hwif_in        ( ctrl_hwif_in                       ),
+      .hwif_out       ( ctrl_hwif_out                      )
+   );
+
+   // the 32-bit register in both halves of the 64-bit bus
+   assign ctrl_axil_resp.r.data = {(AxiDataWidth/32){ctrl_rdata}};
+
+   // ------------------------------------------------------------------------
+   // Core reset and start
+   //   in_reset_q  1 from REG_CTRL.core_reset = 1 on; back to 0 only when
+   //               core_reset = 0 and no AXI access of the core is open:
+   //               an answer from before the reset goes to the core while it
+   //               is still in reset (dropped), never to the restarted core
+   //   core_rst_n  SoC reset or in_reset_q (from a flip-flop: no glitches,
+   //               released synchronously to clk_i)
+   // ------------------------------------------------------------------------
+   logic in_reset_q;
+   logic core_reset_req;   // REG_CTRL.core_reset
+
+   assign core_reset_req = ctrl_hwif_out.REG_CTRL.core_reset.value;
+
+   always_ff @(posedge clk_i or negedge rst_ni)
+     if (!rst_ni)             in_reset_q <= 1'b0;
+     else if (core_reset_req) in_reset_q <= 1'b1;
+     else if (!ax_busy)       in_reset_q <= 1'b0;
+
+   assign core_rst_n    = rst_ni && !in_reset_q;
+   assign core_fetch_en = fetch_en_i || ctrl_hwif_out.REG_CTRL.fetch_en.value;
+
+   assign ctrl_hwif_in.REG_STATUS.in_reset.next = in_reset_q;
+   assign ctrl_hwif_in.REG_STATUS.sleep.next    = core_sleep;
 
 `ifndef SYNTHESIS
    // ------------------------------------------------------------------------

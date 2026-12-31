@@ -9,7 +9,7 @@
 #./run_soc_tb.sh fw +FIRMWARE=firmware/build/boot_test.hex   # PicoRV32 runs a program (make -C firmware)
 #./run_soc_tb.sh cv32 CV32E40P   # CV32E40P connection test, CV32E40P instead of the PicoRV32
 #./run_soc_tb.sh cv32 BOTH       # CV32E40P connection test, PicoRV32 and CV32E40P
-#./run_soc_tb.sh tb BOTH cv32off # normal testbench with the CPU option BOTH, CV32E40P not started
+#./run_soc_tb.sh tb BOTH        # normal testbench with the CPU option BOTH (the CV32E40P stays stopped)
 #verification/uvm/scripts/regress.sh 5 20   # UVM regression: 5 seeds x 20 jobs
 
 rm -rf obj_dir
@@ -30,7 +30,7 @@ case "${mode}" in
          vflags+=(--coverage-user) ;;   # covergroup bins -> obj_dir_uvm/coverage.dat
     fw)  tb_top_name=soc_fw_tb;  filelists=(-f sources.f verification/firmware/soc_fw_tb.sv) ;;
     cv32) tb_top_name=cv32_smoke_tb; filelists=(-f sources.f modules/soc_top/cv32_smoke_tb.sv) ;;
-    *)   echo "Usage: $0 [tb|uvm|fw|cv32] [PICORV32|CV32E40P|BOTH] [cv32off] [wf] [debug] [cov] [+plusargs]"; exit 1 ;;
+    *)   echo "Usage: $0 [tb|uvm|fw|cv32] [PICORV32|CV32E40P|BOTH] [wf] [debug] [cov] [+plusargs]"; exit 1 ;;
 esac
 
 # remaining arguments: "wf", "debug" or plusargs for the simulation (e.g. +UVM_TESTNAME=...)
@@ -42,7 +42,6 @@ for a in "$@"; do
         debug) vflags+=(-DDEBUG_PRINT) ;;   # compile the RTL debug prints in
         # CPU option of the SoC (soc.sv parameter Cpu; tb and cv32 modes)
         PICORV32|CV32E40P|BOTH) vflags+=("-GCpu=\"$a\"") ;;
-        cv32off) vflags+=(-GCv32FetchEn=0) ;;   # CV32E40P stays stopped
         # code coverage (blocks, branches, toggles) of the own RTL only, see
         # verification/uvm/code_coverage.vlt; report: scripts/code_cov_report.py
         cov)   vflags+=(--coverage-line --coverage-toggle verification/uvm/code_coverage.vlt) ;;

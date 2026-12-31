@@ -16,7 +16,8 @@
 //   AXI         8 x sw / lw at 0x1000_0100 (data SRAM, through the crossbar),
 //               each lw followed by an ITCM lw (the answers must come back
 //               in order, or a5 / s1 get the wrong value)
-//   exit        exit code to 0x2000_0004: 0 if a5 = 8.4375 and s1 = 2.25
+//   exit        exit code to 0x2000_0004: 0 if a5 = 8.4375 and s1 = 2.25,
+//               then wfi (sleep)
 // PicoRV32 program (Exec SRAM, Cpu = "BOTH" only), at the same time:
 //   AXI         8 x sw / lw of 0x1234_5678 at 0x1000_0200 (data SRAM)
 //
@@ -24,11 +25,20 @@
 //   load        the CV32E40P stays stopped after the reset; the BFM writes
 //               its program into the ITCM through the crossbar and reads it
 //               back, and writes / reads a 64-bit word in the DTCM
-//   start       fetch_en of the core is forced to 1 (stand-in for the start
-//               register of the next step)
 //   while run   the BFM reads the ITCM again and again: the slave port meets
 //               the fetch and the data port of the running core
 //   after       the BFM reads the results in the ITCM and the DTCM
+// Control registers (crossbar target 5, 0x4002_0000), used by the BFM:
+//   start       REG_CTRL.fetch_en = 1 (run 1)
+//   status      REG_STATUS: 0 before the start, sleep = 1 after the wfi
+//   restart     core_reset = 1, then 0: run 2 starts at 0x3000_0000
+//   reset       core_reset = 1 in the middle of the AXI loop, 8 times, each
+//               at another delay after an AXI access of the core started
+//               (runs 2a to 2h; at least one reset must meet an open
+//               access), then results cleared, release: run 3 must give the
+//               right results again (an AXI answer from before the reset
+//               must not reach the restarted core); run 2i: a forced reset
+//               of one cycle while an access is open (white box)
 // The testbench checks the words in the data SRAM, the ITCM and the DTCM
 // (backdoor and through the slave port), the exit code, that the fetch had to
 // wait for the data port at the ITCM at least once, that the slave port met
@@ -69,7 +79,7 @@ module cv32_smoke_tb #(
    // ------------------------------------------------------------------------
    // Programs (checked against the GNU assembler, -march=rv32imc_zfinx)
    // ------------------------------------------------------------------------
-   localparam logic [31:0] CV32_PROG [24] = '{
+   localparam logic [31:0] CV32_PROG [26] = '{
       32'h3fc00537,  // lui    a0, 0x3fc00       a0 = 0x3fc0_0000 = 1.5
       32'h30000437,  // lui    s0, 0x30000       s0 = 0x3000_0000 (ITCM)
       32'h08042583,  // lw     a1, 0x80(s0)      ITCM read: a1 = 2.25 = 0x4010_0000
@@ -93,7 +103,9 @@ module cv32_smoke_tb #(
       32'h40b484b3,  // sub    s1, s1, a1        0 if the ITCM read got 2.25
       32'h00986833,  // or     a6, a6, s1
       32'h010e2223,  // sw     a6, 4(t3)         exit code
-      32'h0000006f   // j      .
+      32'h10500073,  // wfi                      sleep (REG_STATUS.sleep = 1)
+      32'h0000006f,  // j      .
+      32'h00000013   // nop                      (even number of words)
    };
    localparam int unsigned CONST_WORD = 32'h80 / 4;    // ITCM word with 2.25
    localparam int unsigned ITCM_WORD  = 32'h84 / 4;    // ITCM word written by sw
@@ -149,6 +161,28 @@ module cv32_smoke_tb #(
               (i_soc.g_cv32.i_cpu_cv32e40p.d_itcm == i_soc.g_cv32.i_cpu_cv32e40p.s_itcm))))
           slave_conflict <= slave_conflict + 1;
 
+      // exit codes 0 written by the CV32E40P (one per completed run)
+      int unsigned exit_ok = 0;
+      always @(posedge clk)
+        if (rst_n && i_soc.g_cv32.i_cpu_cv32e40p.ax_go && i_soc.g_cv32.i_cpu_cv32e40p.data_we &&
+            i_soc.g_cv32.i_cpu_cv32e40p.data_addr == 32'h2000_0004 &&
+            i_soc.g_cv32.i_cpu_cv32e40p.data_wdata == 32'h0)
+          exit_ok <= exit_ok + 1;
+
+      // fetches granted at the boot address (one per run)
+      int unsigned boot_fetches = 0;
+      always @(posedge clk)
+        if (rst_n && i_soc.g_cv32.i_cpu_cv32e40p.instr_gnt &&
+            i_soc.g_cv32.i_cpu_cv32e40p.instr_addr == 32'h3000_0000)
+          boot_fetches <= boot_fetches + 1;
+
+      // cycles in which the core is held in reset while an AXI access of it
+      // is still open (its answer is dropped)
+      int unsigned reset_open = 0;
+      always @(posedge clk)
+        if (rst_n && i_soc.g_cv32.i_cpu_cv32e40p.in_reset_q && i_soc.g_cv32.i_cpu_cv32e40p.ax_busy)
+          reset_open <= reset_open + 1;
+
       // with "BOTH": cycles in which both CPUs request the crossbar
       int unsigned both_req = 0;
       if (Cpu == "BOTH") begin : g_both
@@ -162,6 +196,16 @@ module cv32_smoke_tb #(
       logic [31:0] w;
       logic [63:0] d;
       int unsigned run_reads = 0;   // BFM reads of the ITCM while the core runs
+      logic        short_reset_open;   // run 2i: AXI access open at the 1-cycle reset
+      localparam logic [31:0] CTRL_CTRL   = 32'h4002_0000;   // REG_CTRL
+      localparam logic [31:0] CTRL_STATUS = 32'h4002_0004;   // REG_STATUS
+
+      // clear the result words of the CV32E40P program (slave port, BFM)
+      task automatic clear_results();
+	 i_soc.i_cpu_bfm.axi_write(32'h3000_0080, {32'h0, 32'h4010_0000});   // 2.25, result word 0
+	 i_soc.i_cpu_bfm.axi_write(32'h3010_0000, 64'h0);
+	 i_soc.i_cpu_bfm.axi_write(32'h1000_0100, 64'h0);
+      endtask
 
       task automatic check(string what, logic [31:0] got, logic [31:0] exp);
 	 if (got === exp) $display(">>>[CV32_TB] ok    %-34s %h", what, got);
@@ -221,8 +265,10 @@ module cv32_smoke_tb #(
 	 check("DTCM word 2 (backdoor)", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[2], 32'h1234_5678);
 	 check("DTCM word 3 (backdoor)", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[3], 32'hCAFE_F00D);
 
-	 // ---- start the core (stand-in for the start register) ----
-	 force i_soc.g_cv32.i_cpu_cv32e40p.fetch_en_i = 1'b1;
+	 // ---- start the core: REG_CTRL.fetch_en = 1 ----
+	 i_soc.i_cpu_bfm.axi_read(CTRL_STATUS, d);
+	 check("REG_STATUS before the start", d[31:0], 32'h0);
+	 i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h1);
 
 	 // ---- while it runs: read the ITCM through the slave port ----
 	 while (!i_soc.g_cv32.i_cpu_cv32e40p.sim_exit && cycles < MAX_CYCLES) begin
@@ -278,6 +324,58 @@ module cv32_smoke_tb #(
 	       $display(">>>[CV32_TB] ERROR the two CPUs never requested the crossbar in the same cycle");
 	       errors++;
 	    end
+	 end
+
+	 // ---- REG_STATUS after the run: sleeping in the wfi ----
+	 i_soc.i_cpu_bfm.axi_read(CTRL_STATUS, d);
+	 check("REG_STATUS after run 1 (sleep)", d[31:0], 32'h2);
+
+	 // ---- run 2: restart (core_reset = 1, then 0) ----
+	 i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h3);   // core_reset = 1, fetch_en = 1
+	 i_soc.i_cpu_bfm.axi_read(CTRL_STATUS, d);
+	 check("REG_STATUS in reset", d[31:0], 32'h1);
+	 clear_results();
+	 // ... and reset again in the middle of its AXI loop, at 8 delays
+	 for (int k = 0; k < 8; k++) begin
+	    i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h1);   // release
+	    @(posedge clk iff i_soc.g_cv32.i_cpu_cv32e40p.ax_go);
+	    repeat (k) @(posedge clk);
+	    i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h3);   // reset
+	 end
+	 // run 2i (white box): a reset of one cycle right after an AXI access
+	 // started, so the release comes while the access is still open (the
+	 // BFM is too slow for this: a CPU writing core_reset = 1, 0 at once
+	 // could do it). The core must stay in reset until the answer is in.
+	 i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h1);   // release
+	 @(posedge clk iff i_soc.g_cv32.i_cpu_cv32e40p.ax_go);
+	 @(negedge clk) force i_soc.g_cv32.i_cpu_cv32e40p.core_reset_req = 1'b1;
+	 @(negedge clk) release i_soc.g_cv32.i_cpu_cv32e40p.core_reset_req;
+	 short_reset_open = i_soc.g_cv32.i_cpu_cv32e40p.ax_busy;
+	 @(negedge clk);
+	 check("2i: core still in reset after 1 cycle", i_soc.g_cv32.i_cpu_cv32e40p.in_reset_q, 1'b1);
+	 wait (!i_soc.g_cv32.i_cpu_cv32e40p.in_reset_q || cycles >= MAX_CYCLES);
+	 check("2i: released with no AXI access open", i_soc.g_cv32.i_cpu_cv32e40p.ax_busy, 1'b0);
+	 i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h3);   // reset (run 2i ends)
+	 check("exit codes before run 3", exit_ok, 32'd1);   // runs 2a-i did not finish
+
+	 // ---- run 3: from the start again ----
+	 clear_results();
+	 i_soc.i_cpu_bfm.axi_write(CTRL_CTRL, 64'h1);
+	 wait (exit_ok == 2 || cycles >= MAX_CYCLES);
+	 repeat (20) @(posedge clk);
+	 check("exit codes 0 after run 3", exit_ok, 32'd2);
+	 check("boot fetches (runs 1, 2a-h, 2i twice, 3)", boot_fetches, 32'd12);
+	 check("2i: AXI access open at the short reset", short_reset_open, 1'b1);
+	 check("run 3: ITCM 0x3000_0084", i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[ITCM_WORD], FMUL_RES);
+	 check("run 3: DTCM word 0", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[0], FMUL_RES);
+	 check("run 3: data SRAM 0x1000_0100", i_soc.i_ram_data_slave_3.i_sram.mem[CV32_WORD][31:0], FMUL_RES);
+	 i_soc.i_cpu_bfm.axi_read(CTRL_STATUS, d);
+	 check("REG_STATUS after run 3 (sleep)", d[31:0], 32'h2);
+	 if (reset_open > 0)
+	   $display(">>>[CV32_TB] ok    reset with an AXI access open      %0d cycles", reset_open);
+	 else begin
+	    $display(">>>[CV32_TB] ERROR no reset met an open AXI access of the core");
+	    errors++;
 	 end
 
 	 if (errors == 0) $display(">>>[CV32_TB] PASS: Cpu = %s (%0d cycles)", Cpu, cycles);
