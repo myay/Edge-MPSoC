@@ -244,6 +244,8 @@
 // obi (pulp-platform/obi) and the OBI -> AXI bridge (pulp-platform/axi_obi)
 ./deps/obi/src/obi_pkg.sv
 ./deps/axi_obi/src/obi_to_axi.sv
+./modules/cv32e40p/regs/generated/cv32e40p_ctrl_regs_pkg.sv
+./modules/cv32e40p/regs/generated/cv32e40p_ctrl_regs.sv
 ./modules/cv32e40p/cpu_cv32e40p_axi.sv
 
 // spi

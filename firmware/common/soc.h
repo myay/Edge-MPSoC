@@ -49,6 +49,25 @@
 #define DS_ST_DONE       (1u << 1)
 
 // ---- simulation console (cpu_picorv32_axi.sv, simulation only) ----
+// CV32E40P (soc.sv Cpu = "CV32E40P" or "BOTH"): its TCMs (also reachable
+// through the crossbar) and its control registers (cv32e40p_ctrl_regs.rdl)
+#define CV32_ITCM_BASE   0x30000000u
+#define CV32_ITCM_SIZE   0x00010000u
+#define CV32_DTCM_BASE   0x30100000u
+#define CV32_DTCM_SIZE   0x00010000u
+#define CV32_CTRL_BASE   0x40020000u
+#define CV32_CTRL        REG32(CV32_CTRL_BASE + 0x00)
+#define CV32_STATUS      REG32(CV32_CTRL_BASE + 0x04)
+#define CV32_DB_CV32     REG32(CV32_CTRL_BASE + 0x08)   // doorbell to the CV32E40P (W1C)
+#define CV32_DB_CV32_SET REG32(CV32_CTRL_BASE + 0x0C)   // write 1: ring it
+#define CV32_DB_PICO     REG32(CV32_CTRL_BASE + 0x10)   // doorbell to the PicoRV32 (W1C)
+#define CV32_DB_PICO_SET REG32(CV32_CTRL_BASE + 0x14)   // write 1: ring it
+// REG_CTRL / REG_STATUS fields
+#define CV32_CTRL_FETCH_EN   (1u << 0)
+#define CV32_CTRL_CORE_RESET (1u << 1)
+#define CV32_ST_IN_RESET     (1u << 0)
+#define CV32_ST_SLEEP        (1u << 1)
+
 #define SIM_CONSOLE      REG32(0x20000000u)
 #define SIM_EXIT         REG32(0x20000004u)
 

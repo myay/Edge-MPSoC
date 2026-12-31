@@ -5,7 +5,7 @@ module soc_tb #(
    // CPU configuration of the SoC (soc.sv), set by ./run_soc_tb.sh tb <Cpu>;
    // the test itself uses the CPU BFM
    parameter string Cpu         = "PICORV32",
-   parameter bit    Cv32FetchEn = 1'b1
+   parameter bit    Cv32FetchEn = 1'b0    // as soc.sv: the CV32E40P stays stopped
 );
 
    // ---------------------------

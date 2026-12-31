@@ -7,6 +7,8 @@
 //   irq[2]  bus error (misaligned access)
 //   irq[3]  NPU job done       (level, from irq_i[3])
 //   irq[4]  data sampler done  (level, from irq_i[4])
+//   irq[5]  CV32E40P doorbell  (level, from irq_i[5]; only with Irq5 = 1,
+//           i.e. Cpu = "BOTH": otherwise masked in hardware as before)
 // Simulation only: CPU writes to 0x2000_0000 (one character) and
 // 0x2000_0004 (exit code, 0 = pass) form a console for the firmware tests.
 // These addresses are not mapped (the crossbar answers DECERR, which the
@@ -17,7 +19,8 @@ module cpu_picorv32_axi #(
 			  parameter		 type axi_resp_t = logic, 
 			  parameter		 type axi_lite_req_t = logic, 
 			  parameter		 type axi_lite_resp_t = logic, 
-			  parameter int unsigned AxiDataWidth = 32
+			  parameter int unsigned AxiDataWidth = 32,
+			  parameter bit		 Irq5 = 1'b0   // 1: irq[5] (CV32E40P doorbell) used
 			  ) (
 			     input logic  clk,
 			     input logic  resetn, 
@@ -55,8 +58,10 @@ module cpu_picorv32_axi #(
 		  // interrupts: timer, ECALL, bus error, NPU, data sampler
 		  .ENABLE_IRQ(1), .ENABLE_IRQ_QREGS(1), .ENABLE_IRQ_TIMER(1),
 		  .PROGADDR_IRQ(32'h0000_0010),
-		  .MASKED_IRQ(32'hFFFF_FFE0),    // irq[31:5] not used
-		  .LATCHED_IRQ(32'hFFFF_FFE7)    // irq[4:3] level-sensitive
+		  .MASKED_IRQ(Irq5 ? 32'hFFFF_FFC0     // irq[31:6] not used
+			           : 32'hFFFF_FFE0),   // irq[31:5] not used
+		  .LATCHED_IRQ(Irq5 ? 32'hFFFF_FFC7    // irq[5:3] level-sensitive
+			            : 32'hFFFF_FFE7)   // irq[4:3] level-sensitive
 		  ) u_pico_cpu (
 				.clk             (clk),
 				.resetn          (resetn),

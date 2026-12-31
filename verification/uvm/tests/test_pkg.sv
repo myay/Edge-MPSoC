@@ -38,6 +38,7 @@ import uvm_pkg::*;
 `include "npu_job_seq.sv"
 `include "npu_status_seq.sv"
 `include "sampler_status_seq.sv"
+`include "cv32_ctrl_seq.sv"
    
 // Tests
 `include "base_test.sv"
@@ -49,4 +50,5 @@ import uvm_pkg::*;
 `include "npu_status_test.sv"
 `include "sampler_status_test.sv"
 `include "fw_test.sv"
+`include "cv32_ctrl_test.sv"
 endpackage

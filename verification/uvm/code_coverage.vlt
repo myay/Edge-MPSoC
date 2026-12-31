@@ -1,7 +1,9 @@
 `verilator_config
 // Code coverage (line, branch, toggle) only for the own RTL of the SoC:
 //   modules/soc_top/soc.sv, modules/npu_wrapper/, modules/data_sampler_wrapper/,
-//   modules/sram_node/, modules/picorv32/cpu_picorv32_axi.sv
+//   modules/sram_node/, modules/picorv32/cpu_picorv32_axi.sv,
+//   modules/cv32e40p/ (only in a model built with a CV32E40P, e.g.
+//   ./run_soc_tb.sh uvm BOTH cov)
 // Everything else is not instrumented (a 'coverage_on' after a global
 // 'coverage_off' does not switch it on again, so the files are excluded one
 // by one): third-party IP, the CPU BFM, the testbench, UVM and the simulator

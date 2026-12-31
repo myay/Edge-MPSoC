@@ -58,6 +58,17 @@ The firmware tests do not need the init file of the Exec SRAM: the testbenches l
 | `0x1000_0000` | 32 KiB | Data SRAM (`DataMemDepth` = 4096) |
 | `0x4000_0000` | 64 KiB | NPU registers |
 | `0x4001_0000` | 64 KiB | data sampler registers |
+| `0x3000_0000` | 64 KiB | CV32E40P ITCM (only with `Cpu` = `"CV32E40P"` or `"BOTH"`) |
+| `0x3010_0000` | 64 KiB | CV32E40P DTCM (same) |
+| `0x4002_0000` | 64 KiB | CV32E40P control registers (same) |
+
+CPU option (`soc.sv` parameter `Cpu`): `"PICORV32"` (default, the SoC as
+above without the CV32E40P rows), `"CV32E40P"` (the CV32E40P with FPU
+instead of the PicoRV32) or `"BOTH"` (PicoRV32 as host, CV32E40P as
+floating-point worker). The CV32E40P (`modules/cv32e40p/cpu_cv32e40p_axi.sv`)
+runs from its own ITCM/DTCM; the other masters (PicoRV32, SPI, BFM) reach
+them through the crossbar, e.g. to load its program. It stays stopped after
+the reset until `REG_CTRL.fetch_en` = 1.
 
 The SRAM windows of the crossbar have exactly the size of the SRAM: an access
 behind the end gets a DECERR (before, the 64 KiB window wrapped around in the
@@ -65,8 +76,15 @@ behind the end gets a DECERR (before, the 64 KiB window wrapped around in the
 
 PicoRV32 interrupts (`modules/picorv32/cpu_picorv32_axi.sv`, PicoRV32 IRQ
 scheme with entry at `0x10`): 0 timer, 1 ECALL/EBREAK/illegal instruction,
-2 bus error, 3 NPU job done, 4 data sampler done. IRQ 3 and 4 are high while
-`done` is set and enabled in `REG_IRQ_EN`; clearing `done` clears them.
+2 bus error, 3 NPU job done, 4 data sampler done, 5 CV32E40P doorbell
+(`Cpu` = `"BOTH"` only). IRQ 3 and 4 are high while `done` is set and
+enabled in `REG_IRQ_EN`; clearing `done` clears them. IRQ 5 is high while
+`REG_DB_PICO.pending` = 1.
+
+CV32E40P interrupts (vectored, `mtvec` = `0x3000_0000`): 11 machine external
+(NPU or sampler, `Cpu` = `"CV32E40P"` only), 16 doorbell
+(`REG_DB_CV32.pending`). Its boot address is `0x3000_0080`, after the
+vector table.
 
 ---
 
@@ -124,6 +142,25 @@ A job: program and start both DMAs, poll `REG_WDMA_STATUS` until `done` = 1
 A transfer: launch, poll `REG_WDMA_STATUS` until `done` = 1, read
 `REG_WDMA_ERR`, then write `0x2` to clear `done`. Launch again only when
 `busy` = 0.
+
+### CV32E40P control registers (base `0x4002_0000`, `modules/cv32e40p/regs/cv32e40p_ctrl_regs.rdl`)
+
+| Offset | Register | Access | Description |
+| --- | --- | --- | --- |
+| `0x00` | `REG_CTRL` | RW | bit 0 `fetch_en`: start the core at the boot address; bit 1 `core_reset`: hold the core in reset |
+| `0x04` | `REG_STATUS` | R | bit 0 `in_reset`; bit 1 `sleep` (`wfi`) |
+| `0x08` | `REG_DB_CV32` | R / W1C | bit 0 `pending`: doorbell to the CV32E40P (its interrupt 16) |
+| `0x0C` | `REG_DB_CV32_SET` | W | write 1: ring the CV32E40P doorbell |
+| `0x10` | `REG_DB_PICO` | R / W1C | bit 0 `pending`: doorbell to the PicoRV32 (its IRQ 5) |
+| `0x14` | `REG_DB_PICO_SET` | W | write 1: ring the PicoRV32 doorbell |
+
+Start: write the program into the ITCM, then `REG_CTRL` = `0x1`. The core
+cannot be stopped with `fetch_en` = 0 (CV32E40P): stop with
+`REG_CTRL` = `0x2`, restart with `0x1`. The release of `core_reset` waits
+until no AXI access of the core is open. Doorbells: the sender writes the
+data (e.g. into the DTCM), then rings; the receiver clears `pending` (write
+1) and reads the data. A set and a clear in the same cycle: the set wins.
+Only the core is reset by `core_reset`: the TCMs keep their contents.
 
 ---
 
@@ -202,9 +239,17 @@ first argument selects the testbench (default: `tb`):
 
 # Firmware testbench: PicoRV32 runs a program (make -C firmware first)
 ./run_soc_tb.sh fw +FIRMWARE=firmware/build/boot_test.hex
+
+# CV32E40P: connection test (hand-written programs), two-core firmware test,
+# UVM test of its control registers
+./run_soc_tb.sh cv32 CV32E40P
+./run_soc_tb.sh cv32 BOTH
+./run_soc_tb.sh fw BOTH +FIRMWARE=firmware/build/cv32_host_test.hex
+./run_soc_tb.sh uvm BOTH +UVM_TESTNAME=cv32_ctrl_test
 ```
 
-Each mode builds into its own folder (`obj_dir_tb/`, `obj_dir_uvm/`, `obj_dir_fw/`); the
+Each mode builds into its own folder (`obj_dir_tb/`, `obj_dir_uvm/`, `obj_dir_fw/`,
+with a CPU option `obj_dir_<mode>_<CPU>/`, e.g. `obj_dir_uvm_BOTH/`); the
 waveform is written to `dump.fst` in that folder.
 
 ---

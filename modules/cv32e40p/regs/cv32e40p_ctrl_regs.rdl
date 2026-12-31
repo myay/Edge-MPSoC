@@ -1,0 +1,102 @@
+// CV32E40P control and status registers (base 0x4002_0000)
+// Generate the register block (from this folder):
+//   peakrdl regblock cv32e40p_ctrl_regs.rdl -o generated/ --cpuif axi4-lite-flat
+addrmap cv32e40p_ctrl_regs {
+    name = "CV32E40P Control and Status Registers";
+
+    // =========================================================================
+    // CONTROL
+    // =========================================================================
+    // Software flow (e.g. the PicoRV32):
+    //   start      load the program into the ITCM (0x3000_0000), then write
+    //              fetch_en = 1: the core starts at the ITCM base
+    //   stop       write core_reset = 1 (the core is held in reset; the TCMs
+    //              keep their contents and stay reachable)
+    //   restart    with core_reset = 1: load the new program, then write
+    //              core_reset = 0 and fetch_en = 1
+    reg {
+        name = "Control";
+
+        field {
+            name = "Fetch Enable";
+            desc = "1: the core starts fetching at the ITCM base (0x3000_0000) when it is out of reset. Once the core has started, writing 0 does not stop it (CV32E40P): use core_reset.";
+            hw=r; sw=rw;
+        } fetch_en[0:0] = 0;
+
+        field {
+            name = "Core Reset";
+            desc = "1: hold the core in reset. The TCMs, their slave port and these registers keep running. Writing 0 releases the core (see REG_STATUS.in_reset).";
+            hw=r; sw=rw;
+        } core_reset[1:1] = 0;
+    } REG_CTRL @0x0;
+
+    // =========================================================================
+    // STATUS
+    // =========================================================================
+    reg {
+        name = "Status";
+
+        field {
+            name = "In Reset";
+            desc = "1 while the core is held in reset. After core_reset = 0 the release waits until no AXI access of the core is open any more (an answer of an access from before the reset must not reach the restarted core).";
+            hw=w; sw=r;
+        } in_reset[0:0] = 0;
+
+        field {
+            name = "Sleep";
+            desc = "1 while the core sleeps (WFI, core_sleep_o).";
+            hw=w; sw=r;
+        } sleep[1:1] = 0;
+    } REG_STATUS @0x4;
+
+    // =========================================================================
+    // DOORBELLS (one in each direction)
+    // =========================================================================
+    // A doorbell is a "please look" signal between the two CPUs; the data
+    // itself goes through memory (e.g. the DTCM). Flow:
+    //   sender     writes the data, then writes 1 to REG_DB_*_SET.set
+    //   receiver   gets an interrupt while REG_DB_*.pending = 1; it writes
+    //              1 to pending to clear it (W1C), then reads the data
+    // Order: the sender's data writes are done before its doorbell write
+    // (PicoRV32: one access at a time; CV32E40P: the crossbar keeps the
+    // order of writes with the same AXI ID, also to different targets).
+    //   to the CV32E40P   fast interrupt 16 (mcause 16, vector mtvec + 0x40)
+    //   to the PicoRV32   irq[5] (Cpu = "BOTH")
+    reg {
+        name = "Doorbell to the CV32E40P";
+        field {
+            name = "Pending";
+            desc = "1: the CV32E40P doorbell rang (interrupt 16 of the CV32E40P while 1). Set by REG_DB_CV32_SET; write 1 to clear.";
+            hw=r; sw=rw; woclr; hwset;
+            precedence = hw;   // a set in the same cycle as a clear wins (no lost ring)
+        } pending[0:0] = 0;
+    } REG_DB_CV32 @0x8;
+
+    reg {
+        name = "Doorbell to the CV32E40P: Set";
+        field {
+            name = "Set";
+            desc = "Write 1: ring the doorbell (REG_DB_CV32.pending = 1). Reads 0.";
+            hw=r; sw=w; singlepulse;
+        } set[0:0] = 0;
+    } REG_DB_CV32_SET @0xC;
+
+    reg {
+        name = "Doorbell to the PicoRV32";
+        field {
+            name = "Pending";
+            desc = "1: the PicoRV32 doorbell rang (PicoRV32 irq[5] while 1, Cpu = BOTH). Set by REG_DB_PICO_SET; write 1 to clear.";
+            hw=r; sw=rw; woclr; hwset;
+            precedence = hw;   // a set in the same cycle as a clear wins (no lost ring)
+        } pending[0:0] = 0;
+    } REG_DB_PICO @0x10;
+
+    reg {
+        name = "Doorbell to the PicoRV32: Set";
+        field {
+            name = "Set";
+            desc = "Write 1: ring the doorbell (REG_DB_PICO.pending = 1). Reads 0.";
+            hw=r; sw=w; singlepulse;
+        } set[0:0] = 0;
+    } REG_DB_PICO_SET @0x14;
+};

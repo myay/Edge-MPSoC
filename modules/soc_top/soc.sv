@@ -14,7 +14,13 @@
 //                         5 (6x4 crossbar); NPU and data sampler interrupts
 //                         go to the PicoRV32 only
 // The CV32E40P (i_soc.g_cv32.i_cpu_cv32e40p) runs from its own memories
-// (cpu_cv32e40p_axi.sv), which only it can reach.
+// (cpu_cv32e40p_axi.sv). With "CV32E40P" and "BOTH" the crossbar gets two
+// more targets: 4 the TCM slave port (the other masters reach the ITCM
+// 0x3000_0000 and the DTCM 0x3010_0000, e.g. to load a program) and 5 the
+// CV32E40P control registers (0x4002_0000: start, reset, status,
+// doorbells; with "BOTH" the doorbell to the PicoRV32 is its irq[5]). The
+// CV32E40P stays stopped after the reset until REG_CTRL.fetch_en = 1 (or
+// Cv32FetchEn = 1). With "PICORV32" the crossbar is unchanged (4 targets).
 // =========================================================================
 
 `include "axi_typedefs.svh"
@@ -24,7 +30,7 @@ module soc #(
 	     parameter int unsigned SocDataWidth = 64,
 	     parameter int unsigned SocIdWidth = 4,
 	     parameter string       Cpu = "PICORV32",   // "PICORV32", "CV32E40P" or "BOTH"
-	     parameter bit          Cv32FetchEn = 1'b1, // CV32E40P starts after the reset
+	     parameter bit          Cv32FetchEn = 1'b0, // 1: CV32E40P starts right after the reset (e.g. with Cv32ItcmInit)
 	     parameter string       Cv32ItcmInit = ""   // $readmemh file of its ITCM ("": none)
 	     )(
 	       input logic	  clk_i,
@@ -57,12 +63,16 @@ module soc #(
    // requesting ports of the crossbar: 0 BFM, 1 NPU DMA, 2 data sampler DMA,
    // 3 CPU, 4 SPI; with Cpu = "BOTH" also 5 CV32E40P
    localparam int unsigned XbarSlvPorts = (Cpu == "BOTH") ? 6 : 5;
+   // target ports: 0 Exec SRAM, 1 NPU config, 2 data sampler config,
+   // 3 Data SRAM; with a CV32E40P also 4 CV32E40P TCMs, 5 CV32E40P control
+   localparam bit          HasCv32      = (Cpu != "PICORV32");
+   localparam int unsigned XbarMstPorts = HasCv32 ? 6 : 4;
 
    slv_req_t  [XbarSlvPorts-1:0] slv_reqs;
    slv_resp_t [XbarSlvPorts-1:0] slv_resps;
 
-   mst_req_t  [3:0] mst_reqs;
-   mst_resp_t [3:0] mst_resps;
+   mst_req_t  [XbarMstPorts-1:0] mst_reqs;
+   mst_resp_t [XbarMstPorts-1:0] mst_resps;
 
    // =========================================================================
    // 2. CPU BFM & SPI BRIDGE STRUCT WIRES
@@ -96,9 +106,9 @@ module soc #(
    // Responses from xbar (XbarSlvPorts Requesting Master Ports)
    slv_resp_t [XbarSlvPorts-1:0] xbar_slv_resps;
 
-   // Master side (4 Target Ports)
-   mst_req_t  [3:0] xbar_mst_reqs;
-   mst_resp_t [3:0] xbar_mst_resps;
+   // Master side (4 or 6 Target Ports)
+   mst_req_t  [XbarMstPorts-1:0] xbar_mst_reqs;
+   mst_resp_t [XbarMstPorts-1:0] xbar_mst_resps;
 
    // -------------------------------------------------------------------------
    // DIRECT COMBINATIONAL CONNECTIONS (No registers used)
@@ -134,6 +144,12 @@ module soc #(
    assign xbar_mst_resps[1] = mst_resps[1];
    assign xbar_mst_resps[2] = mst_resps[2];
    assign xbar_mst_resps[3] = mst_resps[3];
+   if (HasCv32) begin : g_xbar_cv32
+      assign mst_reqs[4]       = xbar_mst_reqs[4];   // CV32E40P TCMs
+      assign xbar_mst_resps[4] = mst_resps[4];
+      assign mst_reqs[5]       = xbar_mst_reqs[5];   // CV32E40P control
+      assign xbar_mst_resps[5] = mst_resps[5];
+   end
 
    // =========================================================================
    // 5. ISOLATED TARGET WIRES
@@ -183,7 +199,36 @@ module soc #(
    localparam logic [31:0] ExecMemBytes = ExecMemDepth * 8;
    localparam logic [31:0] DataMemBytes = DataMemDepth * 8;
 
-   localparam			  my_xbar_rule_t [3:0] xbar_addr_map = '{
+   // CV32E40P TCMs (target 4): the same bases and sizes as inside the
+   // CV32E40P block (sizes: powers of two, bases aligned to the size)
+   localparam logic [31:0] Cv32ItcmBase  = 32'h3000_0000;
+   localparam logic [31:0] Cv32DtcmBase  = 32'h3010_0000;
+   localparam int unsigned Cv32ItcmBytes = 65536;
+   localparam int unsigned Cv32DtcmBytes = 65536;
+
+   localparam logic [31:0] Cv32CtrlBase  = 32'h4002_0000;   // 64 KiB window
+
+   // rules 4 to 6 (CV32E40P only): end_addr is exclusive (addr_decode)
+   localparam			  my_xbar_rule_t [2:0] xbar_addr_map_cv32 = '{
+									     '{
+									       idx:        32'd5, // CV32E40P control registers
+									       start_addr: Cv32CtrlBase,
+									       end_addr:   Cv32CtrlBase + 32'h1_0000
+									       },
+									     '{
+									       idx:        32'd4, // CV32E40P DTCM
+									       start_addr: Cv32DtcmBase,
+									       end_addr:   Cv32DtcmBase + Cv32DtcmBytes
+									       },
+									     '{
+									       idx:        32'd4, // CV32E40P ITCM
+									       start_addr: Cv32ItcmBase,
+									       end_addr:   Cv32ItcmBase + Cv32ItcmBytes
+									       }
+									     };
+   localparam int unsigned XbarAddrRules = HasCv32 ? 7 : 4;
+
+   localparam			  my_xbar_rule_t [3:0] xbar_addr_map_base = '{
 									 '{
 									   idx:        32'd3, // Data/DMA SRAM
 									   start_addr: 32'h10000000,
@@ -205,6 +250,12 @@ module soc #(
 									   end_addr:   ExecMemBytes - 1 // 32 KiB Exec SRAM
 									   }
 									 };
+
+   my_xbar_rule_t [XbarAddrRules-1:0] xbar_addr_map;
+   assign xbar_addr_map[3:0] = xbar_addr_map_base;
+   if (HasCv32) begin : g_map_cv32
+      assign xbar_addr_map[6:4] = xbar_addr_map_cv32;
+   end
 
    // =========================================================================
    // 7. CPU BFM & PICO INSTANTIATION
@@ -229,10 +280,11 @@ module soc #(
 `endif
 
    // interrupts of the peripherals: irq[3] NPU job done, irq[4] data
-   // sampler done (irq[2:0] are internal to PicoRV32)
-   logic	  npu_irq, ds_irq;
+   // sampler done, irq[5] CV32E40P doorbell (Cpu = "BOTH"; irq[2:0] are
+   // internal to PicoRV32)
+   logic	  npu_irq, ds_irq, cv32_db_irq;
    logic [31:0]	  cpu_irq;
-   assign cpu_irq = {27'b0, ds_irq, npu_irq, 3'b0};
+   assign cpu_irq = {26'b0, (Cpu == "BOTH") && cv32_db_irq, ds_irq, npu_irq, 3'b0};
 
    // PicoRV32: runs with "PICORV32" and "BOTH"; with "CV32E40P" it stays in
    // reset and its port is cut off (port 3 belongs to the CV32E40P)
@@ -246,7 +298,8 @@ module soc #(
 		      .axi_resp_t      ( slv_resp_t ),
 		      .axi_lite_req_t  ( axi_lite_req_t ),
 		      .axi_lite_resp_t ( axi_lite_resp_t ),
-		      .AxiDataWidth    ( SocDataWidth )
+		      .AxiDataWidth    ( SocDataWidth ),
+		      .Irq5            ( Cpu == "BOTH" )
 		      ) i_cpu_picorv32 (
 					.clk        ( clk_i ),
 					.resetn     ( rst_ni && PicoOn ),
@@ -284,8 +337,17 @@ module soc #(
       cpu_cv32e40p_axi #(
 			 .axi_req_t       ( slv_req_t ),
 			 .axi_resp_t      ( slv_resp_t ),
+			 .tcm_req_t       ( mst_req_t ),
+			 .tcm_resp_t      ( mst_resp_t ),
+			 .axi_lite_req_t  ( axi_lite_req_t ),
+			 .axi_lite_resp_t ( axi_lite_resp_t ),
 			 .AxiDataWidth    ( SocDataWidth ),
 			 .AxiUserWidth    ( TB_USER_W ),
+			 .TcmIdWidth      ( TB_ID_W_MST ),
+			 .ITCM_BASE       ( Cv32ItcmBase ),
+			 .DTCM_BASE       ( Cv32DtcmBase ),
+			 .ITCM_BYTES      ( Cv32ItcmBytes ),
+			 .DTCM_BYTES      ( Cv32DtcmBytes ),
 			 .ItcmInit        ( Cv32ItcmInit )
 			 ) i_cpu_cv32e40p (
 					   .clk_i      ( clk_i ),
@@ -293,10 +355,16 @@ module soc #(
 					   .fetch_en_i ( Cv32FetchEn ),
 					   .ext_irq_i  ( (Cpu == "CV32E40P") && (npu_irq || ds_irq) ),
 					   .axi_req_o  ( cv32_req ),
-					   .axi_resp_i ( cv32_resp )
+					   .axi_resp_i ( cv32_resp ),
+					   .tcm_req_i  ( mst_reqs[4] ),
+					   .tcm_resp_o ( mst_resps[4] ),
+					   .ctrl_req_i  ( mst_reqs[5] ),
+					   .ctrl_resp_o ( mst_resps[5] ),
+					   .db_host_irq_o ( cv32_db_irq )
 					   );
    end else begin : g_no_cv32_req
-      assign cv32_req = '0;
+      assign cv32_req    = '0;
+      assign cv32_db_irq = 1'b0;
    end
 
    // =========================================================================
@@ -305,7 +373,7 @@ module soc #(
 
    localparam			  axi_pkg::xbar_cfg_t XbarCfg = '{
 								  NoSlvPorts:         XbarSlvPorts, // 5 Requesting Master Ports (6 with Cpu = "BOTH")
-								  NoMstPorts:         32'd4, // 4 Target Memory/Peripheral Ports
+								  NoMstPorts:         XbarMstPorts, // 4 Target Memory/Peripheral Ports (6 with a CV32E40P)
 								  MaxMstTrans:        32'd8,
 								  MaxSlvTrans:        32'd8,
 								  FallThrough:        1'b0,
@@ -319,7 +387,7 @@ module soc #(
 								  AxiIdUsedSlvPorts:  4,
 								  AxiAddrWidth:       32,    // Matches TB_ADDR_W
 								  AxiDataWidth:       64,    // Matches TB_DATA_W
-								  NoAddrRules:        32'd4,
+								  NoAddrRules:        XbarAddrRules, // 4 (7 with a CV32E40P: ITCM, DTCM, control)
 								  UniqueIds:          1'b0,
 								  PipelineStages:     0
 								  };
@@ -328,15 +396,29 @@ module soc #(
    // The two DMAs only move data to/from the Data RAM, so they are connected to
    // Target 3 only (fewer crossbar paths, smaller area). An access to another
    // target gets a decode error (DECERR) from the crossbar.
-   localparam bit [5:0][3:0]	  XbarConnectivityAll = '{
-						       '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 5: CV32E40P (Cpu = "BOTH" only)
-						       '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM
-						       '{1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32, or the CV32E40P with Cpu = "CV32E40P")
-						       '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
-						       '{1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
-						       '{1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
+   // Columns 4 and 5 (only with a CV32E40P):
+   //   4 TCMs     the BFM, the SPI and the PicoRV32 reach them; the CV32E40P
+   //              itself does not need it (it reaches its TCMs directly)
+   //   5 control  the BFM, the SPI and both CPUs
+   // The DMAs use neither.
+   localparam bit		  PicoToTcm = (Cpu == "BOTH");   // port 3 is the PicoRV32
+   localparam bit [5:0][5:0]	  XbarConnectivityAll = '{
+						       '{1'b1, 1'b0,      1'b1, 1'b1, 1'b1, 1'b1}, // Port 5: CV32E40P (Cpu = "BOTH" only)
+						       '{1'b1, 1'b1,      1'b1, 1'b1, 1'b1, 1'b1}, // Port 4: SPI Slave Bridge sees Exec RAM, NPU Cfg, Sampler Cfg, Data RAM (and the CV32E40P)
+						       '{1'b1, PicoToTcm, 1'b1, 1'b1, 1'b1, 1'b1}, // Port 3: CPU_S (PicoRV32, or the CV32E40P with Cpu = "CV32E40P")
+						       '{1'b0, 1'b0,      1'b1, 1'b0, 1'b0, 1'b0}, // Port 2: Data Sampler (DMA): Data RAM only
+						       '{1'b0, 1'b0,      1'b1, 1'b0, 1'b0, 1'b0}, // Port 1: NPU (DMA): Data RAM only
+						       '{1'b1, 1'b1,      1'b1, 1'b1, 1'b1, 1'b1}  // Port 0: CPU_L (BFM)
 						       };
-   localparam bit [XbarSlvPorts-1:0][3:0] XbarConnectivity = XbarConnectivityAll[XbarSlvPorts-1:0];
+   // (the function runs only at elaboration: no code coverage for it)
+   /* verilator coverage_off */
+   function automatic bit [XbarSlvPorts-1:0][XbarMstPorts-1:0] xbar_connectivity();
+      for (int sp = 0; sp < XbarSlvPorts; sp++)
+	for (int mp = 0; mp < XbarMstPorts; mp++)
+	  xbar_connectivity[sp][mp] = XbarConnectivityAll[sp][mp];
+   endfunction
+   /* verilator coverage_on */
+   localparam bit [XbarSlvPorts-1:0][XbarMstPorts-1:0] XbarConnectivity = xbar_connectivity();
 
    // =========================================================================
    // 9. AXI XBAR
@@ -603,7 +685,7 @@ module soc #(
 	    end
 	 end
 
-	 for (int m = 0; m < 4; m++) begin
+	 for (int m = 0; m < XbarMstPorts; m++) begin
 	    if (mst_resps_past[m].r_valid && !mst_reqs_past[m].r_ready) begin
                if (!xbar_mst_resps[m].r_valid)
 		 $error("[AXI PROTOCOL VIOLATION] Master Port %0d: R_VALID dropped before R_READY handshake!", m);
@@ -643,14 +725,14 @@ module soc #(
 	    end
 	 end
 
-	 for (int m = 0; m < 4; m++) begin
+	 for (int m = 0; m < XbarMstPorts; m++) begin
 	    if (xbar_mst_resps[m].b_valid && xbar_mst_reqs[m].b_ready) begin
-               $display("\n>>> [TIME: %0t ps] [INTO XBAR] [TYPE: WRITE] ---------- MASTER PORT %0d (%s): WRITE RESPONSE (B) --", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : "RAM_DATA");
+               $display("\n>>> [TIME: %0t ps] [INTO XBAR] [TYPE: WRITE] ---------- MASTER PORT %0d (%s): WRITE RESPONSE (B) --", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : (m == 3) ? "RAM_DATA" : (m == 4) ? "CV32_TCM" : "CV32_CTRL");
                $display("  B_ID    : 0x%1h", xbar_mst_resps[m].b.id);
                $display("  B_RESP  : 2'b%2b", xbar_mst_resps[m].b.resp);
 	    end
 	    if (xbar_mst_resps[m].r_valid && xbar_mst_reqs[m].r_ready) begin
-               $display("\n>>> [TIME: %0t ps] [INTO XBAR] [TYPE: READ] ----------- MASTER PORT %0d (%s): READ DATA (R) -------", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : "RAM_DATA");
+               $display("\n>>> [TIME: %0t ps] [INTO XBAR] [TYPE: READ] ----------- MASTER PORT %0d (%s): READ DATA (R) -------", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : (m == 3) ? "RAM_DATA" : (m == 4) ? "CV32_TCM" : "CV32_CTRL");
                $display("  R_DATA  : 0x%16h", xbar_mst_resps[m].r.data);
                $display("  R_ID    : 0x%1h", xbar_mst_resps[m].r.id);
                $display("  R_LAST  : %1b", xbar_mst_resps[m].r.last);
@@ -664,19 +746,19 @@ module soc #(
    // ----------------------------------------------------------------------------
    always @(posedge clk_i) begin
       if (rst_ni) begin
-	 for (int m = 0; m < 4; m++) begin
+	 for (int m = 0; m < XbarMstPorts; m++) begin
 	    if (xbar_mst_reqs[m].aw_valid && xbar_mst_resps[m].aw_ready) begin
-               $display("\n<<< [TIME: %0t ps] [OUT OF XBAR] [TYPE: WRITE] --------- MASTER PORT %0d (%s): WRITE ADDRESS (AW) -", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : "RAM_DATA");
+               $display("\n<<< [TIME: %0t ps] [OUT OF XBAR] [TYPE: WRITE] --------- MASTER PORT %0d (%s): WRITE ADDRESS (AW) -", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : (m == 3) ? "RAM_DATA" : (m == 4) ? "CV32_TCM" : "CV32_CTRL");
                $display("  AW_ADDR : 0x%8h", xbar_mst_reqs[m].aw.addr);
                $display("  AW_ID   : 0x%1h", xbar_mst_reqs[m].aw.id);
 	    end
 	    if (xbar_mst_reqs[m].w_valid && xbar_mst_resps[m].w_ready) begin
-               $display("\n<<< [TIME: %0t ps] [OUT OF XBAR] [TYPE: WRITE] --------- MASTER PORT %0d (%s): WRITE DATA (W) ------", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : "RAM_DATA");
+               $display("\n<<< [TIME: %0t ps] [OUT OF XBAR] [TYPE: WRITE] --------- MASTER PORT %0d (%s): WRITE DATA (W) ------", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : (m == 3) ? "RAM_DATA" : (m == 4) ? "CV32_TCM" : "CV32_CTRL");
                $display("  W_DATA  : 0x%16h", xbar_mst_reqs[m].w.data);
                $display("  W_LAST  : %1b", xbar_mst_reqs[m].w.last);
 	    end
 	    if (xbar_mst_reqs[m].ar_valid && xbar_mst_resps[m].ar_ready) begin
-               $display("\n<<< [TIME: %0t ps] [OUT OF XBAR] [TYPE: READ] ---------- MASTER PORT %0d (%s): READ ADDRESS (AR) --", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : "RAM_DATA");
+               $display("\n<<< [TIME: %0t ps] [OUT OF XBAR] [TYPE: READ] ---------- MASTER PORT %0d (%s): READ ADDRESS (AR) --", $time, m, (m == 0) ? "RAM_EXEC" : (m == 1) ? "NPU" : (m == 2) ? "SAMPLER" : (m == 3) ? "RAM_DATA" : (m == 4) ? "CV32_TCM" : "CV32_CTRL");
                $display("  AR_ADDR : 0x%8h", xbar_mst_reqs[m].ar.addr);
                $display("  AR_ID   : 0x%1h", xbar_mst_reqs[m].ar.id);
 	    end
