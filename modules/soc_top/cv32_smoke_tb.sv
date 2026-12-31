@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // ============================================================================
 // Connection test of the CV32E40P in the SoC (no firmware: a few instruction
-// words, encoded by hand, written into the memories through the backdoor)
+// words, encoded by hand)
 //   ./run_soc_tb.sh cv32 CV32E40P   CV32E40P instead of the PicoRV32 (port 3)
 //   ./run_soc_tb.sh cv32 BOTH       PicoRV32 (port 3) and CV32E40P (port 5)
 //   +WAVES                          waveform dump.fst
@@ -19,10 +19,21 @@
 //   exit        exit code to 0x2000_0004: 0 if a5 = 8.4375 and s1 = 2.25
 // PicoRV32 program (Exec SRAM, Cpu = "BOTH" only), at the same time:
 //   AXI         8 x sw / lw of 0x1234_5678 at 0x1000_0200 (data SRAM)
+//
+// TCM slave port (crossbar target 4), used by the BFM (crossbar port 0):
+//   load        the CV32E40P stays stopped after the reset; the BFM writes
+//               its program into the ITCM through the crossbar and reads it
+//               back, and writes / reads a 64-bit word in the DTCM
+//   start       fetch_en of the core is forced to 1 (stand-in for the start
+//               register of the next step)
+//   while run   the BFM reads the ITCM again and again: the slave port meets
+//               the fetch and the data port of the running core
+//   after       the BFM reads the results in the ITCM and the DTCM
 // The testbench checks the words in the data SRAM, the ITCM and the DTCM
-// (backdoor), the exit code, that the fetch had to wait for the data port at
-// the ITCM at least once, and with "BOTH" that both CPUs requested the
-// crossbar in the same cycle at least once.
+// (backdoor and through the slave port), the exit code, that the fetch had to
+// wait for the data port at the ITCM at least once, that the slave port met
+// the core at a TCM at least once, and with "BOTH" that both CPUs requested
+// the crossbar in the same cycle at least once.
 // ============================================================================
 module cv32_smoke_tb #(
    parameter string Cpu = "CV32E40P"   // "CV32E40P" or "BOTH"
@@ -36,7 +47,8 @@ module cv32_smoke_tb #(
    logic       spi_sdo0, spi_sdo1, spi_sdo2, spi_sdo3;
 
    soc #(
-	 .Cpu ( Cpu )
+	 .Cpu         ( Cpu  ),
+	 .Cv32FetchEn ( 1'b0 )   // started by the testbench after loading
 	 ) i_soc (
 		  .clk_i       ( clk ),
 		  .rst_ni      ( rst_n ),
@@ -127,6 +139,16 @@ module cv32_smoke_tb #(
         if (rst_n && i_soc.g_cv32.i_cpu_cv32e40p.instr_req && i_soc.g_cv32.i_cpu_cv32e40p.itcm_d_go)
           itcm_conflict <= itcm_conflict + 1;
 
+      // cycles in which the TCM slave port and the core want the same TCM
+      // (the core waits)
+      int unsigned slave_conflict = 0;
+      always @(posedge clk)
+        if (rst_n && i_soc.g_cv32.i_cpu_cv32e40p.s_go &&
+            ((i_soc.g_cv32.i_cpu_cv32e40p.s_itcm && i_soc.g_cv32.i_cpu_cv32e40p.instr_req) ||
+             (i_soc.g_cv32.i_cpu_cv32e40p.data_req && !i_soc.g_cv32.i_cpu_cv32e40p.d_axi &&
+              (i_soc.g_cv32.i_cpu_cv32e40p.d_itcm == i_soc.g_cv32.i_cpu_cv32e40p.s_itcm))))
+          slave_conflict <= slave_conflict + 1;
+
       // with "BOTH": cycles in which both CPUs request the crossbar
       int unsigned both_req = 0;
       if (Cpu == "BOTH") begin : g_both
@@ -138,6 +160,8 @@ module cv32_smoke_tb #(
 
       int errors = 0;
       logic [31:0] w;
+      logic [63:0] d;
+      int unsigned run_reads = 0;   // BFM reads of the ITCM while the core runs
 
       task automatic check(string what, logic [31:0] got, logic [31:0] exp);
 	 if (got === exp) $display(">>>[CV32_TB] ok    %-34s %h", what, got);
@@ -158,11 +182,8 @@ module cv32_smoke_tb #(
 	 // asynchronous resets need a falling edge in simulation)
 	 #1 rst_n = 1'b0;
 
-	 // programs into the memories during the reset (backdoor)
-	 foreach (CV32_PROG[i]) i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[i] = CV32_PROG[i];
-	 i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[CONST_WORD] = 32'h4010_0000;   // 2.25
-	 i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[ITCM_WORD]  = '0;
-	 i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[0]          = '0;
+	 // PicoRV32 program and the data SRAM during the reset (backdoor);
+	 // the CV32E40P program comes through the TCM slave port below
 	 foreach (i_soc.i_ram_exec_slave_0.i_sram.mem[i]) i_soc.i_ram_exec_slave_0.i_sram.mem[i] = '0;
 	 if (Cpu == "BOTH")
 	   for (int i = 0; i < $size(PICO_PROG); i += 2)
@@ -173,8 +194,46 @@ module cv32_smoke_tb #(
 
 	 repeat (10) @(posedge clk);
 	 rst_n = 1'b1;
+	 repeat (5) @(posedge clk);
 
-	 wait (i_soc.g_cv32.i_cpu_cv32e40p.sim_exit || cycles >= MAX_CYCLES);
+	 // ---- load: CV32E40P program into the ITCM through the crossbar ----
+	 // (64-bit beats: two instruction words each, the lower one first)
+	 for (int i = 0; i < $size(CV32_PROG); i += 2)
+	   i_soc.i_cpu_bfm.axi_write(32'h3000_0000 + 4*i, {CV32_PROG[i+1], CV32_PROG[i]});
+	 i_soc.i_cpu_bfm.axi_write(32'h3000_0080, {32'h0, 32'h4010_0000});   // 2.25, result word 0
+	 i_soc.i_cpu_bfm.axi_write(32'h3010_0000, 64'h0);                    // DTCM result word
+	 i_soc.i_cpu_bfm.axi_write(32'h3010_0008, 64'hCAFE_F00D_1234_5678);  // DTCM test word
+
+	 // read back through the slave port, and the backdoor view
+	 for (int i = 0; i < $size(CV32_PROG); i += 2) begin
+	    i_soc.i_cpu_bfm.axi_read(32'h3000_0000 + 4*i, d);
+	    if (d !== {CV32_PROG[i+1], CV32_PROG[i]}) begin
+	       $display(">>>[CV32_TB] ERROR ITCM read back at %h: %h, expected %h",
+			32'h3000_0000 + 4*i, d, {CV32_PROG[i+1], CV32_PROG[i]});
+	       errors++;
+	    end
+	 end
+	 $display(">>>[CV32_TB] ok    ITCM program loaded and read back  %0d words", $size(CV32_PROG));
+	 check("ITCM word 0x3000_0080 (backdoor)", i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[CONST_WORD], 32'h4010_0000);
+	 i_soc.i_cpu_bfm.axi_read(32'h3010_0008, d);
+	 check("DTCM 0x3010_0008 low  (slave port)", d[31:0],  32'h1234_5678);
+	 check("DTCM 0x3010_0008 high (slave port)", d[63:32], 32'hCAFE_F00D);
+	 check("DTCM word 2 (backdoor)", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[2], 32'h1234_5678);
+	 check("DTCM word 3 (backdoor)", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[3], 32'hCAFE_F00D);
+
+	 // ---- start the core (stand-in for the start register) ----
+	 force i_soc.g_cv32.i_cpu_cv32e40p.fetch_en_i = 1'b1;
+
+	 // ---- while it runs: read the ITCM through the slave port ----
+	 while (!i_soc.g_cv32.i_cpu_cv32e40p.sim_exit && cycles < MAX_CYCLES) begin
+	    i_soc.i_cpu_bfm.axi_read(32'h3000_0000 + 8*(run_reads % 4), d);
+	    if (d !== {CV32_PROG[2*(run_reads % 4)+1], CV32_PROG[2*(run_reads % 4)]}) begin
+	       $display(">>>[CV32_TB] ERROR ITCM read while running at %h: %h",
+			32'h3000_0000 + 8*(run_reads % 4), d);
+	       errors++;
+	    end
+	    run_reads++;
+	 end
 	 // the PicoRV32 needs longer for its 8 rounds (about 8 cycles per instruction)
 	 if (Cpu == "BOTH")
 	   wait (i_soc.i_ram_data_slave_3.i_sram.mem[PICO_WORD][31:0] == PICO_VAL &&
@@ -190,6 +249,18 @@ module cv32_smoke_tb #(
 	 check("CV32E40P register a2 (fadd.s)", i_soc.g_cv32.i_cpu_cv32e40p.i_core.core_i.id_stage_i.register_file_i.mem[12], FADD_RES);
 	 check("CV32E40P ITCM 0x3000_0084 (fmul.s)", i_soc.g_cv32.i_cpu_cv32e40p.i_itcm.mem[ITCM_WORD], FMUL_RES);
 	 check("CV32E40P DTCM word 0", i_soc.g_cv32.i_cpu_cv32e40p.i_dtcm.mem[0], FMUL_RES);
+	 // the results through the slave port
+	 i_soc.i_cpu_bfm.axi_read(32'h3000_0080, d);
+	 check("ITCM 0x3000_0084 (slave port)", d[63:32], FMUL_RES);
+	 i_soc.i_cpu_bfm.axi_read(32'h3010_0000, d);
+	 check("DTCM 0x3010_0000 (slave port)", d[31:0], FMUL_RES);
+	 $display(">>>[CV32_TB] ok    ITCM reads while the core ran      %0d", run_reads);
+	 if (slave_conflict > 0)
+	   $display(">>>[CV32_TB] ok    core waited for the slave port     %0d cycles", slave_conflict);
+	 else begin
+	    $display(">>>[CV32_TB] ERROR the slave port never met the core at a TCM");
+	    errors++;
+	 end
 	 if (itcm_conflict > 0)
 	   $display(">>>[CV32_TB] ok    fetch waited for the data port      %0d cycles", itcm_conflict);
 	 else begin

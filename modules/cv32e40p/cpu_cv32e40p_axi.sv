@@ -13,8 +13,15 @@
 //                accesses in flight (32-bit data on the 64-bit bus, lane
 //                from address bit 2)
 //
-// Only this core reaches the ITCM and the DTCM: the addresses are decoded
-// here and never go to the crossbar.
+// The core's own accesses to the ITCM and the DTCM are decoded here and
+// never go to the crossbar.
+//
+// TCM slave port (tcm_req_i): the rest of the SoC (PicoRV32, SPI, BFM)
+// reaches both TCMs at the same addresses through the crossbar, e.g. to load
+// a program before the core starts, or to pass data while it runs. The port
+// (axi_to_mem, pulp-platform/axi) splits each 64-bit beat into two 32-bit
+// accesses and does them one after the other (lower half first). It has the
+// highest priority at both TCMs: a core access to the same TCM waits a cycle.
 //
 // Core options: RV32IMC, COREV_PULP = 1 (PULP extensions: cv.cnt popcount,
 // post-increment loads, hardware loops), FPU = 1 with ZFINX = 1 (single
@@ -37,8 +44,15 @@
 module cpu_cv32e40p_axi #(
    parameter type         axi_req_t       = logic,
    parameter type         axi_resp_t      = logic,
+   parameter type         tcm_req_t       = logic,   // TCM slave port (AXI4)
+   parameter type         tcm_resp_t      = logic,
    parameter int unsigned AxiDataWidth    = 64,
    parameter int unsigned AxiUserWidth    = 1,
+   parameter int unsigned TcmIdWidth      = 8,       // AXI ID width of the slave port
+   // TCM bases and sizes (bytes, powers of two, base aligned to the size);
+   // the SoC address map uses the same values
+   parameter logic [31:0] ITCM_BASE       = 32'h3000_0000,
+   parameter logic [31:0] DTCM_BASE       = 32'h3010_0000,
    parameter int unsigned ITCM_BYTES      = 65536,
    parameter int unsigned DTCM_BYTES      = 65536,
    parameter string       ItcmInit        = ""
@@ -47,12 +61,12 @@ module cpu_cv32e40p_axi #(
    input  logic        rst_ni,
    input  logic        fetch_en_i,
    input  logic        ext_irq_i,     // machine external interrupt (level)
-   output axi_req_t    axi_req_o,
-   input  axi_resp_t   axi_resp_i
+   output axi_req_t    axi_req_o,     // master port: core -> crossbar
+   input  axi_resp_t   axi_resp_i,
+   input  tcm_req_t    tcm_req_i,     // slave port: crossbar -> ITCM/DTCM
+   output tcm_resp_t   tcm_resp_o
 );
 
-   localparam logic [31:0] ITCM_BASE  = 32'h3000_0000;
-   localparam logic [31:0] DTCM_BASE  = 32'h3010_0000;
    localparam int unsigned IAW = $clog2(ITCM_BYTES / 4);
    localparam int unsigned DAW = $clog2(DTCM_BYTES / 4);
 
@@ -119,14 +133,98 @@ module cpu_cv32e40p_axi #(
    assign d_axi  = !d_itcm && !d_dtcm;
 
    // ------------------------------------------------------------------------
+   // TCM slave port: AXI4 -> 32-bit memory accesses (axi_to_mem)
+   //
+   // axi_to_mem cuts every 64-bit beat into NB = 2 halves ("banks", 32 bit
+   // each) and expects one answer (rvalid) per half, also for writes. Here
+   // both halves go to the same single-port TCM, so they are done one after
+   // the other: half 0, half 1, half 0, ... (pointer s_ptr_q). The slave
+   // port has the highest priority at the TCMs, so a granted half is always
+   // answered exactly one cycle later.
+   // Order of the answers: with OutFifoDepth = 1 (default) axi_to_mem takes
+   // the next beat only when all halves of the previous one are granted. The
+   // fixed order keeps it correct also with deeper FIFOs: every beat fills
+   // all halves at once (HideStrb = 0), so the half in turn always belongs
+   // to the oldest beat (serving "the lowest half first" would not).
+   // ------------------------------------------------------------------------
+   localparam int unsigned NB = AxiDataWidth / 32;           // halves per beat
+   localparam int unsigned PW = (NB > 1) ? $clog2(NB) : 1;
+
+   logic [NB-1:0]       s_req, s_gnt, s_we, s_rvalid;
+   logic [NB-1:0][31:0] s_addr, s_wdata, s_rdata;
+   logic [NB-1:0][3:0]  s_be;
+
+   axi_to_mem #(
+      .axi_req_t  ( tcm_req_t    ),
+      .axi_resp_t ( tcm_resp_t   ),
+      .AddrWidth  ( 32           ),
+      .DataWidth  ( AxiDataWidth ),
+      .IdWidth    ( TcmIdWidth   ),
+      .NumBanks   ( NB           ),
+      .BufDepth   ( 1            ),   // answer latency: 1 cycle
+      .HideStrb   ( 1'b0         )    // every beat uses all halves (see above)
+   ) i_tcm_slave (
+      .clk_i        ( clk_i      ),
+      .rst_ni       ( rst_ni     ),
+      .busy_o       (            ),
+      .axi_req_i    ( tcm_req_i  ),
+      .axi_resp_o   ( tcm_resp_o ),
+      .mem_req_o    ( s_req      ),
+      .mem_gnt_i    ( s_gnt      ),
+      .mem_addr_o   ( s_addr     ),
+      .mem_wdata_o  ( s_wdata    ),
+      .mem_strb_o   ( s_be       ),
+      .mem_atop_o   (            ),   // no atomics: the crossbar has no ATOP filter,
+      .mem_we_o     ( s_we       ),   // the masters of this SoC send none
+      .mem_rvalid_i ( s_rvalid   ),
+      .mem_rdata_i  ( s_rdata    )
+   );
+
+   logic [PW-1:0] s_ptr_q, s_ptr_d;   // the half whose turn it is
+   logic          s_go;               // slave access this cycle
+   logic          s_itcm;             // ... to the ITCM (else the DTCM)
+   logic [31:0]   s_a;                // its byte address
+
+   assign s_go   = s_req[s_ptr_q];
+   assign s_a    = s_addr[s_ptr_q];
+   assign s_itcm = (s_a[31:IAW+2] == ITCM_BASE[31:IAW+2]);   // crossbar sends only TCM addresses
+   assign s_ptr_d = (s_ptr_q == PW'(NB-1)) ? '0 : s_ptr_q + 1'b1;
+
+   always_comb begin
+      s_gnt          = '0;
+      s_gnt[s_ptr_q] = s_go;
+   end
+
+   logic          s_rv_q, s_itcm_q;
+   logic [PW-1:0] s_ptr_rv_q;         // the half answered in this cycle
+
+   always_ff @(posedge clk_i or negedge rst_ni)
+     if (!rst_ni) begin
+        s_ptr_q    <= '0;
+        s_rv_q     <= 1'b0;
+        s_itcm_q   <= 1'b0;
+        s_ptr_rv_q <= '0;
+     end else begin
+        s_rv_q <= s_go;
+        if (s_go) begin
+           s_ptr_q    <= s_ptr_d;
+           s_itcm_q   <= s_itcm;
+           s_ptr_rv_q <= s_ptr_q;
+        end
+     end
+
+   logic s_go_itcm, s_go_dtcm;
+   assign s_go_itcm = s_go &&  s_itcm;
+   assign s_go_dtcm = s_go && !s_itcm;
+
+   // ------------------------------------------------------------------------
    // Local memories: two single-port SRAMs (sram_behavioral, the same model
    // as the SoC SRAMs; the ASIC or FPGA flow can swap in a memory macro)
    //
-   //   ITCM  two users: instruction fetch and data port (constants). A small
-   //         arbiter decides per cycle: the data port goes first, the fetch
-   //         waits one cycle (instr_gnt = 0). Later a third input (program
-   //         loading over a slave port) can be added here.
-   //   DTCM  one user: the data port.
+   // Who may use a TCM in this cycle (one access per cycle and TCM):
+   //   ITCM  1. slave port  2. core data port (constants)  3. instruction fetch
+   //   DTCM  1. slave port  2. core data port
+   // Whoever loses waits (gnt = 0) and tries again in the next cycle.
    //
    // A local access is granted at once and answered one cycle later. The
    // answers must come back in order: a local access waits while AXI
@@ -137,23 +235,33 @@ module cpu_cv32e40p_axi #(
    logic        itcm_d_go, dtcm_go;   // data port to the ITCM / the DTCM
    logic        i_rv_q;
 
-   assign loc_go    = data_req && !d_axi && !ax_busy;
+   assign loc_go    = data_req && !d_axi && !ax_busy &&
+                      !(d_itcm ? s_go_itcm : s_go_dtcm);   // TCM taken by the slave port
    assign itcm_d_go = loc_go && d_itcm;
    assign dtcm_go   = loc_go && d_dtcm;
 
-   // ITCM arbiter: the data port first, the fetch otherwise
-   assign instr_gnt = instr_req && !itcm_d_go;
+   // ITCM arbiter: the slave port first, then the data port, the fetch last
+   assign instr_gnt = instr_req && !s_go_itcm && !itcm_d_go;
 
    logic           itcm_req, itcm_we;
    logic [IAW-1:0] itcm_addr;
    logic [31:0]    itcm_wdata, itcm_rdata;
    logic [3:0]     itcm_be;
 
-   assign itcm_req   = itcm_d_go || instr_gnt;
-   assign itcm_we    = itcm_d_go && data_we;
-   assign itcm_addr  = itcm_d_go ? data_addr[IAW+1:2] : instr_addr[IAW+1:2];
-   assign itcm_wdata = data_wdata;
-   assign itcm_be    = data_be;
+   always_comb begin
+      itcm_req = s_go_itcm || itcm_d_go || instr_gnt;
+      if (s_go_itcm) begin
+         itcm_we    = s_we[s_ptr_q];
+         itcm_addr  = s_a[IAW+1:2];
+         itcm_wdata = s_wdata[s_ptr_q];
+         itcm_be    = s_be[s_ptr_q];
+      end else begin
+         itcm_we    = itcm_d_go && data_we;
+         itcm_addr  = itcm_d_go ? data_addr[IAW+1:2] : instr_addr[IAW+1:2];
+         itcm_wdata = data_wdata;
+         itcm_be    = data_be;
+      end
+   end
 
    sram_behavioral #(
       .DataWidth ( 32             ),
@@ -171,21 +279,30 @@ module cpu_cv32e40p_axi #(
       .rdata_o  ( itcm_rdata )
    );
 
-   logic [31:0] dtcm_rdata;
+   logic           dtcm_req, dtcm_we;
+   logic [DAW-1:0] dtcm_addr;
+   logic [31:0]    dtcm_wdata, dtcm_rdata;
+   logic [3:0]     dtcm_be;
+
+   assign dtcm_req   = s_go_dtcm || dtcm_go;
+   assign dtcm_we    = s_go_dtcm ? s_we[s_ptr_q]      : data_we;
+   assign dtcm_addr  = s_go_dtcm ? s_a[DAW+1:2]       : data_addr[DAW+1:2];
+   assign dtcm_wdata = s_go_dtcm ? s_wdata[s_ptr_q]   : data_wdata;
+   assign dtcm_be    = s_go_dtcm ? s_be[s_ptr_q]      : data_be;
 
    sram_behavioral #(
       .DataWidth ( 32             ),
       .MemDepth  ( DTCM_BYTES / 4 )
    ) i_dtcm (
-      .clk_i    ( clk_i              ),
-      .rst_ni   ( rst_ni             ),
-      .req_i    ( dtcm_go            ),
-      .we_i     ( data_we            ),
-      .addr_i   ( data_addr[DAW+1:2] ),
-      .wdata_i  ( data_wdata         ),
-      .be_i     ( data_be            ),
-      .rvalid_o (                    ),
-      .rdata_o  ( dtcm_rdata         )
+      .clk_i    ( clk_i      ),
+      .rst_ni   ( rst_ni     ),
+      .req_i    ( dtcm_req   ),
+      .we_i     ( dtcm_we    ),
+      .addr_i   ( dtcm_addr  ),
+      .wdata_i  ( dtcm_wdata ),
+      .be_i     ( dtcm_be    ),
+      .rvalid_o (            ),
+      .rdata_o  ( dtcm_rdata )
    );
 
    // answers one cycle later: whose request was it?
@@ -202,6 +319,15 @@ module cpu_cv32e40p_axi #(
 
    assign instr_rvalid = i_rv_q;
    assign instr_rdata  = itcm_rdata;
+
+   // slave port answer: the same TCM read data for every half, rvalid for
+   // the half that was served
+   always_comb begin
+      s_rvalid             = '0;
+      s_rvalid[s_ptr_rv_q] = s_rv_q;
+      for (int b = 0; b < NB; b++)
+        s_rdata[b] = s_itcm_q ? itcm_rdata : dtcm_rdata;
+   end
 
    // ------------------------------------------------------------------------
    // AXI accesses: OBI -> AXI4 with obi_to_axi (pulp-platform/axi_obi)
