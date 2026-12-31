@@ -1,0 +1,66 @@
+/* ===========================================================================
+ * Linker script of the CV32E40P (preprocessed by the Makefile: ITCM_SIZE,
+ * DTCM_SIZE, SHARED_SIZE, STACK_SIZE).
+ *   ITCM: vector table (0x3000_0000), code from the boot address
+ *         (0x3000_0080), read-only data, initial values of .data
+ *   DTCM: shared memory with the host first (mailbox and buffers, see
+ *         common/cv32_mailbox.h), then .data, .bss, the stack at the end
+ * The image (objcopy -O binary) is the ITCM contents from 0x3000_0000 on.
+ * =========================================================================== */
+OUTPUT_ARCH(riscv)
+ENTRY(_start)
+
+MEMORY
+{
+   ITCM (rx) : ORIGIN = 0x30000000, LENGTH = ITCM_SIZE
+   DTCM (rw) : ORIGIN = 0x30100000, LENGTH = DTCM_SIZE
+}
+
+SECTIONS
+{
+   .vectors 0x30000000 : {
+      KEEP(*(.vectors))
+   } > ITCM
+   ASSERT(SIZEOF(.vectors) == 0x80, "vector table: 32 entries of 4 bytes")
+
+   .text 0x30000080 : {           /* boot address (cpu_cv32e40p_axi.sv) */
+      KEEP(*(.text.start))
+      *(.text .text.*)
+      *(.rodata .rodata.* .srodata .srodata.*)
+      . = ALIGN(4);
+   } > ITCM
+
+   .shared (NOLOAD) : {
+      __shared_start = .;
+      . = . + SHARED_SIZE;
+   } > DTCM
+   ASSERT(__shared_start == 0x30100000, "shared memory at the DTCM base")
+
+   .data : {
+      . = ALIGN(4);
+      __data_start = .;
+      *(.data .data.*)
+      __global_pointer$ = . + 0x800;
+      *(.sdata .sdata.*)
+      . = ALIGN(4);
+      __data_end = .;
+   } > DTCM AT > ITCM
+   __data_load = LOADADDR(.data);
+
+   .bss (NOLOAD) : {
+      . = ALIGN(4);
+      __bss_start = .;
+      *(.sbss .sbss.* .bss .bss.* COMMON)
+      . = ALIGN(4);
+      __bss_end = .;
+   } > DTCM
+
+   .stack (NOLOAD) : {
+      . = ALIGN(16);
+      __stack_bottom = .;
+      . = . + STACK_SIZE;
+      __stack_top = .;
+   } > DTCM
+
+   /DISCARD/ : { *(.comment) *(.riscv.attributes) }
+}

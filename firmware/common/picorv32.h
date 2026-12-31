@@ -18,6 +18,7 @@
 #define IRQ_BUSERROR 2   // misaligned access
 #define IRQ_NPU      3   // NPU job done
 #define IRQ_SAMPLER  4   // data sampler transfer done
+#define IRQ_CV32     5   // CV32E40P doorbell (REG_DB_PICO, Cpu = "BOTH" only)
 
 // IRQ 1 and 2 are never masked: PicoRV32 stops (trap) on an ECALL or a bus
 // error while they are masked.

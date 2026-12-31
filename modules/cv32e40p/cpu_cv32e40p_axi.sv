@@ -526,7 +526,7 @@ module cpu_cv32e40p_axi #(
 
 `ifndef SYNTHESIS
    // ------------------------------------------------------------------------
-   // Simulation console (as cpu_picorv32_axi)
+   // Simulation console (as cpu_picorv32_axi, lines marked [CV32])
    // ------------------------------------------------------------------------
    localparam logic [31:0] SimConsoleAddr = 32'h2000_0000;
    localparam logic [31:0] SimExitAddr    = 32'h2000_0004;
@@ -538,7 +538,7 @@ module cpu_cv32e40p_axi #(
       if (rst_ni && ax_go && data_we) begin   // console: on the AXI grant
          if (data_addr == SimConsoleAddr) begin
             if (data_wdata[7:0] == 8'h0A) begin
-               $display("[FW] %s", sim_line);
+               $display("[CV32] %s", sim_line);
                sim_line = "";
             end else if (data_wdata[7:0] != 8'h0D) begin
                sim_line = $sformatf("%s%c", sim_line, data_wdata[7:0]);
@@ -546,7 +546,7 @@ module cpu_cv32e40p_axi #(
          end else if (data_addr == SimExitAddr) begin
             sim_exit      <= 1'b1;
             sim_exit_code <= data_wdata;
-            $display("[FW] exit code %0d at %0t (CV32E40P)", data_wdata, $time);
+            $display("[CV32] exit code %0d at %0t", data_wdata, $time);
          end
       end
    end
