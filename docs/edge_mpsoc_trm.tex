@@ -1,0 +1,1935 @@
+% =============================================================================
+% Edge-MPSoC Technical Reference Manual
+% Single-file LaTeX source (pdfLaTeX, e.g. Overleaf). Compile twice for the
+% table of contents and the cross-references.
+% =============================================================================
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm,headheight=14pt]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage[table]{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric}
+\usepackage{bytefield}
+\usepackage{caption}
+\PassOptionsToPackage{hyphens,spaces}{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+
+% ---------------------------------------------------------------------------
+% Document data (change here for a new issue)
+% ---------------------------------------------------------------------------
+\newcommand{\docname}{Edge-MPSoC Technical Reference Manual}
+\newcommand{\docid}{EMPSOC-TRM}
+\newcommand{\docissue}{0.2}
+\newcommand{\docdate}{31 December 2026}
+\newcommand{\docstatus}{Preliminary}
+
+% ---------------------------------------------------------------------------
+% Styles
+% ---------------------------------------------------------------------------
+\definecolor{trmblue}{RGB}{0,70,127}
+\definecolor{trmgrey}{RGB}{235,238,242}
+\definecolor{notebg}{RGB}{240,246,252}
+\definecolor{warnbg}{RGB}{253,244,232}
+
+\urlstyle{tt}
+\newcommand{\code}[1]{\nolinkurl{#1}}   % signal, file, module names (breakable)
+\makeatletter
+\g@addto@macro{\UrlBreaks}{\do\_\do\-}
+\makeatother
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.85}
+\newcommand{\reg}[1]{\textsf{\detokenize{#1}}}    % register names
+\newcommand{\hex}[1]{\texttt{0x#1}}               % hexadecimal numbers
+
+\newcommand{\notebox}[1]{%
+  \par\smallskip\noindent\colorbox{notebg}{\parbox{\dimexpr\linewidth-2\fboxsep}{%
+  \textbf{Note:} #1}}\par\smallskip}
+\newcommand{\cautionbox}[1]{%
+  \par\smallskip\noindent\colorbox{warnbg}{\parbox{\dimexpr\linewidth-2\fboxsep}{%
+  \textbf{Caution:} #1}}\par\smallskip}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{trmgrey},
+  breaklines=true,
+  showstringspaces=false,
+  xleftmargin=2pt,
+  xrightmargin=2pt
+}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\LTpre}{6pt}
+\setlength{\LTpost}{6pt}
+\captionsetup{font=small,labelfont=bf}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\docname}
+\fancyhead[R]{\small\docid\ issue \docissue}
+\fancyfoot[L]{\small\docstatus}
+\fancyfoot[R]{\small Page \thepage\ of \pageref*{LastPage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyhead[L]{\small\docname}%
+  \fancyhead[R]{\small\docid\ issue \docissue}%
+  \fancyfoot[L]{\small\docstatus}%
+  \fancyfoot[R]{\small Page \thepage\ of \pageref*{LastPage}}}
+
+% register field table: Bits | Name | Access | Reset | Description
+\newenvironment{fieldtable}{%
+  \par\smallskip\noindent
+  \tabularx{\linewidth}{@{}p{1.2cm}p{2.1cm}p{1.3cm}p{1.1cm}X@{}}
+  \toprule
+  \textbf{Bits} & \textbf{Name} & \textbf{Access} & \textbf{Reset} & \textbf{Description}\\
+  \midrule}{%
+  \bottomrule
+  \endtabularx\par\smallskip}
+
+% register header line
+\newcommand{\reghead}[3]{%
+  \par\medskip\noindent
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+  \textbf{Address offset} & #1\\
+  \textbf{Type} & #2\\
+  \textbf{Reset} & #3\\
+  \end{tabularx}\par\smallskip}
+
+\begin{document}
+
+% =============================================================================
+% Title page
+% =============================================================================
+\begin{titlepage}
+  \thispagestyle{empty}
+  \vspace*{3cm}
+  \noindent{\color{trmblue}\rule{\linewidth}{2pt}}\par\vspace{0.8cm}
+  {\Huge\bfseries Edge-MPSoC\par}
+  \vspace{0.4cm}
+  {\LARGE Technical Reference Manual\par}
+  \vspace{0.8cm}
+  {\large Open-source multi-processor SoC framework for edge AI\par}
+  \vspace{0.8cm}
+  \noindent{\color{trmblue}\rule{\linewidth}{2pt}}\par
+  \vfill
+  \begin{tabular}{@{}ll@{}}
+    Document number & \docid\\
+    Issue           & \docissue\\
+    Date            & \docdate\\
+    Status          & \docstatus\\
+    Hardware        & Edge-MPSoC, repository \texttt{myay/Edge-MPSoC}, branch \texttt{cv32e40p-control}\\
+  \end{tabular}
+  \vspace{1.5cm}
+
+  \small
+  \noindent\textbf{License notice.} Edge-MPSoC is free hardware: the
+  repository is licensed under the GNU General Public License, version 3.
+  Third-party IP keeps its own license (see Section~\ref{sec:deps}).
+  This document describes the design as it is in the repository at the issue
+  date. It is preliminary: chapters marked as such can change without notice.
+\end{titlepage}
+
+% =============================================================================
+% Front matter
+% =============================================================================
+\pagenumbering{roman}
+
+\chapter*{Revision history}
+\addcontentsline{toc}{chapter}{Revision history}
+
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Issue} & \textbf{Date} & \textbf{Change}\\
+\midrule
+0.1 & \docdate & First issue. Describes main at \texttt{3e6960a} (tag
+\texttt{VT-2026-12} + FreeRTOS port) and the branch \texttt{cv32e40p}
+(commits \texttt{159cad6}, \texttt{71a6b95}, \texttt{c9fa759}: optional
+CV32E40P with FPU).\\
+0.2 & \docdate & Describes main at \texttt{3307c18} (CV32E40P merged, \#31) and
+the branch \texttt{cv32e40p-control} (commits \texttt{5074f60} to
+\texttt{cc4aa01}): TCM subordinate port, CV32E40P control registers,
+doorbells, boot address \hex{3000\_0080}, CV32E40P software build, two-core
+firmware test, UVM test \code{cv32_ctrl_test}, regression with two models.
+Removed: option \code{cv32off}. Changed: \code{Cv32FetchEn} default 0.
+New erratum: last byte of the address windows.\\
+\bottomrule
+\end{tabularx}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+% -----------------------------------------------------------------------------
+\chapter*{Preface}
+\addcontentsline{toc}{chapter}{Preface}
+% -----------------------------------------------------------------------------
+
+\section*{About this document}
+This Technical Reference Manual (TRM) describes the Edge-MPSoC: its
+architecture, its programmer's model, how to integrate it into a larger design
+or a chip, and how it is verified. It is the reference for the hardware; the
+README files in the repository remain the quick-start guides.
+
+\section*{Intended audience}
+\begin{itemize}
+  \item \textbf{SoC and hardware engineers} who integrate the Edge-MPSoC, add
+        an accelerator or a bus master, or take it to an FPGA or an ASIC.
+  \item \textbf{Verification engineers} who run and extend the testbenches and
+        the UVM environment.
+  \item \textbf{Software engineers} who write firmware for the PicoRV32 or the
+        CV32E40P.
+  \item \textbf{Students}: the design is also teaching material, so every
+        chapter explains the reasons behind a choice, not only the result.
+\end{itemize}
+
+\section*{Using this manual}
+\begin{description}[style=nextline,leftmargin=1cm]
+  \item[Chapter~\ref{ch:intro}, Introduction] features, block diagram,
+        configurations, deliverables.
+  \item[Chapter~\ref{ch:func}, Functional description] clocks, resets,
+        interconnect, memories, processors, NPU, data sampler, SPI slave,
+        interrupts.
+  \item[Chapter~\ref{ch:prog}, Programmer's model] memory map, register
+        descriptions, programming sequences, boot.
+  \item[Chapter~\ref{ch:integ}, Integration guide] top-level interface,
+        parameters, file lists, dependencies, FPGA and ASIC implementation,
+        extending the SoC.
+  \item[Chapter~\ref{ch:verif}, Verification guide] test strategy,
+        testbenches, UVM environment, coverage, regression, sign-off criteria.
+  \item[Chapter~\ref{ch:sw}, Software guide] toolchain, memory layout,
+        startup code, FreeRTOS port.
+  \item[Appendix~\ref{app:errata}, Known limitations] limitations and open
+        issues of this issue.
+\end{description}
+
+\section*{Conventions}
+\subsection*{Typography}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Style} & \textbf{Used for}\\
+\midrule
+\code{monospace} & signal, file, module, parameter and command names\\
+\reg{SANS-SERIF} & register names\\
+\hex{1000\_0000} & hexadecimal numbers; an underscore separates groups of four digits\\
+\code{x_i}, \code{x_o}, \code{x_ni} & input, output, active-low input\\
+\code{x_q}, \code{x_d} & register output, register input (next value)\\
+\bottomrule
+\end{tabularx}
+
+\subsection*{Bus terms}
+The AMBA specifications now say \emph{manager} and \emph{subordinate}. The RTL
+of the Edge-MPSoC, like the PULP IP it uses, says \emph{master} and
+\emph{slave}. This manual uses the AMBA terms; where an RTL name is quoted, the
+RTL term stays. Note the crossbar view: a \emph{slave port} of the crossbar
+(\code{slv_*}) is where a \emph{manager} connects, a \emph{master port}
+(\code{mst_*}) is where a \emph{subordinate} connects.
+
+\subsection*{Register access types}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Type} & \textbf{Meaning}\\
+\midrule
+RW  & read and write\\
+RO  & read only; writes are ignored\\
+WO  & write only; reads return 0\\
+W1P & write 1 to create a one-cycle pulse (self-clearing); reads return 0\\
+W1C & read; write 1 to clear the bit, write 0 has no effect\\
+Res & reserved: write 0, ignore on read\\
+\bottomrule
+\end{tabularx}
+
+\subsection*{Numbers and sizes}
+1~KiB = 1024 bytes. A \emph{word} is 32 bits; a \emph{bus word} or
+\emph{beat} on the 64-bit system bus is 64 bits (8 bytes). Bit 0 is the least
+significant bit. All buses are little-endian.
+
+\section*{Terms and abbreviations}
+\begin{longtable}{@{}p{2.6cm}p{\dimexpr\linewidth-2.6cm-2\tabcolsep}@{}}
+\toprule
+\textbf{Term} & \textbf{Meaning}\\
+\midrule
+\endhead
+AXI4, AXI4-Lite & AMBA Advanced eXtensible Interface (full, and the single-beat subset)\\
+AXIS & AXI4-Stream\\
+BFM & Bus functional model (a simulation-only manager)\\
+CDC & Clock domain crossing\\
+CPI & Cycles per instruction\\
+DECERR, SLVERR & AXI error responses: decode error (no subordinate), subordinate error\\
+DMA & Direct memory access\\
+Doorbell & a register bit by which one CPU interrupts the other (``please look''); the data itself goes through memory\\
+DTCM, ITCM & Data / instruction tightly coupled memory\\
+DUT & Device under test\\
+FPU & Floating point unit (here CVFPU, FP32)\\
+LEC & Logic equivalence check\\
+Mailbox & the agreed memory area through which two CPUs pass a job and its result\\
+NPU & Neural processing unit (accelerator slot; a stub in this issue)\\
+OBI & Open Bus Interface (OpenHW Group), the memory interface of the CV32E40P\\
+PDK & Process design kit\\
+QPI & Quad SPI (four data lines)\\
+RDL & SystemRDL, the register description language used for the register blocks\\
+RDMA, WDMA & Read DMA, write DMA\\
+TB & Testbench\\
+UVM & Universal Verification Methodology (IEEE 1800.2)\\
+Zfinx & RISC-V extension: floating point in the integer registers\\
+\bottomrule
+\end{longtable}
+
+\section*{Additional reading}
+\begin{itemize}
+  \item Arm, \emph{AMBA AXI and ACE Protocol Specification} (AXI4, AXI4-Lite).
+  \item PULP platform, \texttt{pulp-platform/axi}: \code{axi_xbar}, \code{axi_to_mem},
+        \code{axi_lite_to_axi}, \code{axi_to_axi_lite} documentation.
+  \item OpenHW Group, \emph{CV32E40P User Manual} (v1.8.x) and the \emph{OBI specification}.
+  \item C.~Wolf, \emph{PicoRV32 README} (\texttt{YosysHQ/picorv32}): IRQ scheme and custom instructions.
+  \item Accellera, \emph{SystemRDL 2.0}; PeakRDL documentation.
+  \item IHP, \emph{SG13G2 Open PDK} documentation.
+  \item Repository READMEs: \code{README.md}, \code{firmware/README.md},
+        \code{verification/uvm/README.md}, \code{fpga/boards/test/README.md},
+        \code{asic/ihp130/README.md}.
+\end{itemize}
+
+\section*{Feedback}
+Report errors in this manual or in the design as an issue in the repository.
+Name the document number, the issue and the section.
+
+\cleardoublepage
+\pagenumbering{arabic}
+
+% =============================================================================
+\chapter{Introduction}\label{ch:intro}
+% =============================================================================
+
+\section{About the Edge-MPSoC}
+The Edge-MPSoC is an open-source system-on-chip framework for edge AI. It
+connects processors, an accelerator slot (NPU), a data sampler, memories and an
+SPI slave through an AXI4 crossbar. Around the RTL it provides everything
+needed to take a design from simulation to silicon: register generation from
+SystemRDL, directed and UVM testbenches with coverage and regression, firmware
+with a FreeRTOS port, an FPGA flow (Vivado) and a complete open-source ASIC flow
+for the IHP SG13G2 130~nm PDK.
+
+The framework is meant to be extended: a new accelerator replaces the NPU stub,
+and the verification environment needs only a new reference model.
+
+\section{Features}
+\begin{itemize}
+  \item \textbf{Interconnect:} PULP \code{axi_xbar}, AXI4, 32-bit address,
+        64-bit data, 5 manager ports (6 with two CPUs) $\times$ 4 subordinate
+        ports (6 with a CV32E40P), register cuts on all address channels and in
+        front of every subordinate.
+  \item \textbf{Processors} (parameter \code{Cpu}):
+    \begin{itemize}
+      \item PicoRV32, RV32I, orchestrator (``housekeeping'') CPU, runs from
+            the Exec SRAM, PicoRV32 interrupt scheme with a built-in timer.
+      \item CV32E40P (OpenHW, v1.8.3), RV32IMC + Zfinx with FPU (FP32) and
+            the PULP extensions, compute CPU with its own 64~KiB ITCM and
+            64~KiB DTCM. The other managers load and read the TCMs through the
+            crossbar; control registers start, stop and observe the core;
+            doorbells connect it with the PicoRV32.
+    \end{itemize}
+  \item \textbf{Memories:} Exec SRAM 32~KiB and Data SRAM 32~KiB, 64-bit
+        wide, single cycle, technology-independent model replaceable by
+        FPGA memories or SRAM macros.
+  \item \textbf{NPU slot:} configuration registers, read DMA, accelerator
+        (stub: adds 1 to every 32-bit word), write DMA, status registers,
+        interrupt.
+  \item \textbf{Data sampler:} write DMA that streams generated samples into
+        the Data SRAM, status register, interrupt.
+  \item \textbf{SPI slave:} external access to the whole address space
+        (single and quad SPI), used to load programs into the chip.
+  \item \textbf{Register blocks} generated with PeakRDL from SystemRDL.
+  \item \textbf{Verification:} directed SoC testbench, firmware testbench
+        (one or two CPUs), CV32E40P connection test, UVM environment
+        (Verilator) with reference model, functional and code coverage,
+        regression script.
+  \item \textbf{Software:} bare-metal startup code and HAL header, FreeRTOS
+        V11.1.0 port for the PicoRV32; startup code, linker script and a
+        floating-point worker for the CV32E40P, with a host program for the
+        PicoRV32.
+  \item \textbf{Implementation:} Vivado flow; open-source ASIC flow from RTL to
+        a DRC-, LVS- and LEC-clean GDS with I/O pad ring (IHP SG13G2).
+\end{itemize}
+
+\section{Block diagram}
+Figure~\ref{fig:block} shows the SoC with \code{Cpu = "BOTH"}. With
+\code{"PICORV32"} the CV32E40P block and subordinate ports 4 and 5 are not
+present; with \code{"CV32E40P"} the CV32E40P takes manager port~3 instead of
+the PicoRV32.
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\small,
+  blk/.style={draw,thick,rounded corners=2pt,align=center,minimum height=0.9cm,fill=white},
+  mgr/.style={blk,fill=blue!8,minimum width=2.6cm},
+  sub/.style={blk,fill=green!8,minimum width=2.6cm},
+  simblk/.style={blk,dashed,fill=black!4,minimum width=2.6cm},
+  bus/.style={-{Latex[length=2mm]},thick},
+  bbus/.style={{Latex[length=2mm]}-{Latex[length=2mm]},thick}
+]
+  % crossbar
+  \node[blk,fill=orange!12,minimum width=2.2cm,minimum height=8.6cm] (xbar) at (0,0) {AXI4\\crossbar\\\code{axi_xbar}\\[3pt]32-bit addr\\64-bit data};
+
+  % managers (left)
+  \node[simblk] (bfm)  at (-4.6, 3.6) {CPU BFM\\(simulation)};
+  \node[mgr]    (npud) at (-4.6, 2.2) {NPU DMA};
+  \node[mgr]    (dsd)  at (-4.6, 0.8) {Data sampler DMA};
+  \node[mgr]    (pico) at (-4.6,-0.6) {PicoRV32\\RV32I};
+  \node[mgr]    (spi)  at (-4.6,-2.0) {SPI slave\\(AXI manager)};
+  \node[mgr,minimum width=2.6cm] (cv32) at (-4.6,-3.5) {CV32E40P\\+ FPU};
+  \node[sub,minimum width=1.2cm,font=\scriptsize] (tcm) at (-7.4,-3.5) {ITCM\\DTCM};
+
+  \draw[bus] (bfm)  -- node[above,font=\scriptsize]{0} (bfm -| xbar.west);
+  \draw[bus] (npud) -- node[above,font=\scriptsize]{1} (npud -| xbar.west);
+  \draw[bus] (dsd)  -- node[above,font=\scriptsize]{2} (dsd -| xbar.west);
+  \draw[bus] (pico) -- node[above,font=\scriptsize]{3} (pico -| xbar.west);
+  \draw[bus] (spi)  -- node[above,font=\scriptsize]{4} (spi -| xbar.west);
+  \draw[bus] (cv32) -- node[above,font=\scriptsize]{5} (cv32 -| xbar.west);
+  \draw[bbus] (tcm) -- (cv32);
+
+  % subordinates (right)
+  \node[sub] (exec) at (4.4, 3.6) {Exec SRAM\\32 KiB};
+  \node[sub] (npuc) at (4.4, 2.2) {NPU registers};
+  \node[sub] (dsc)  at (4.4, 0.8) {Sampler registers};
+  \node[sub] (data) at (4.4,-0.6) {Data SRAM\\32 KiB};
+  \node[sub] (cctl) at (4.4,-2.0) {CV32E40P\\control registers};
+  \node[sub] (tcms) at (4.4,-3.4) {CV32E40P\\TCM port};
+  \draw[bus] (exec -| xbar.east) -- node[above,font=\scriptsize]{0} (exec);
+  \draw[bus] (npuc -| xbar.east) -- node[above,font=\scriptsize]{1} (npuc);
+  \draw[bus] (dsc -| xbar.east)  -- node[above,font=\scriptsize]{2} (dsc);
+  \draw[bus] (data -| xbar.east) -- node[above,font=\scriptsize]{3} (data);
+  \draw[bus] (cctl -| xbar.east) -- node[above,font=\scriptsize]{5} (cctl);
+  \draw[bus] (tcms -| xbar.east) -- node[above,font=\scriptsize]{4} (tcms);
+  % the TCM port and the control registers are part of the CV32E40P block
+  \draw[thick,dashed] (tcms.south) -- ++(0,-1.0) -| (tcm.south);
+  \draw[thick,dashed] (cctl.east) -- ++(0.5,0) |- ($(tcms.south)+(0,-1.0)$);
+
+  % NPU and sampler units, linking config port and DMA
+  \node[blk,fill=purple!8,minimum width=2.4cm] (npu) at (7.6, 2.2) {NPU\\(stub)};
+  \node[blk,fill=purple!8,minimum width=2.4cm] (ds)  at (7.6, 0.8) {Sample\\generator};
+  \draw[thick] (npuc) -- (npu);
+  \draw[thick] (dsc) -- (ds);
+
+  % pins
+  \node[font=\scriptsize,align=right,anchor=east] (pins) at (-6.6,-2.0) {SPI pins\\\code{spi_sclk_i}, \code{spi_cs_i},\\ \code{spi_sdi0..3_i}, \code{spi_sdo0..3_o}};
+  \draw[thick,dotted] (pins) -- (spi);
+
+\end{tikzpicture}}
+\caption{Edge-MPSoC block diagram (\texttt{Cpu = "BOTH"}). Numbers are crossbar port indices. Dashed: the TCM port and the control registers belong to the CV32E40P block. Interrupts and doorbells (not drawn): Section~\ref{sec:irq}.}\label{fig:block}
+\end{figure}
+
+\section{Configurations}\label{sec:configs}
+The top-level parameter \code{Cpu} selects the processors
+(Table~\ref{tab:cpu}). The default is the configuration of the main branch, so
+a design that does not set \code{Cpu} behaves as before.
+
+\begin{table}[!htbp]
+\centering
+\caption{CPU configurations (parameter \texttt{Cpu} of \texttt{soc})}\label{tab:cpu}
+\begin{tabularx}{\linewidth}{@{}lllX@{}}
+\toprule
+\textbf{\code{Cpu}} & \textbf{Port 3} & \textbf{Port 5} & \textbf{Remarks}\\
+\midrule
+\code{"PICORV32"} (default) & PicoRV32 & -- & 5$\times$4 crossbar, the SoC without the CV32E40P\\
+\code{"CV32E40P"} & CV32E40P & -- & 5$\times$6 crossbar; the PicoRV32 is held in
+reset and its port is cut off (synthesis removes it); NPU and sampler interrupts
+go to the CV32E40P; the CV32E40P is loaded and started through SPI (or
+\code{Cv32ItcmInit} and \code{Cv32FetchEn})\\
+\code{"BOTH"} & PicoRV32 & CV32E40P & 6$\times$6 crossbar; NPU and sampler
+interrupts go to the PicoRV32; the PicoRV32 is the host of the CV32E40P
+(loading, start, doorbells)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Another value stops the elaboration with \code{$fatal} (simulation).
+
+\section{Release status}\label{sec:status}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Item} & \textbf{Status}\\
+\midrule
+RTL, PicoRV32 configuration & stable (main, tag \texttt{VT-2026-12} + FreeRTOS port)\\
+RTL, CV32E40P configurations & preliminary: integration on main (\#31); loading, control registers, doorbells and a two-core firmware test on the branch \texttt{cv32e40p-control}\\
+NPU & accelerator \emph{stub}; slot ready for a real accelerator\\
+FPGA flow & synthesis and implementation for the PicoRV32 configuration\\
+ASIC flow & complete to sign-off for tag \texttt{VT-2026-12} (8~KiB SRAMs);
+not yet adapted to the 32~KiB SRAMs and not to the CV32E40P\\
+\bottomrule
+\end{tabularx}
+
+\section{Deliverables}
+\begin{longtable}{@{}p{4.6cm}p{\dimexpr\linewidth-4.6cm-2\tabcolsep}@{}}
+\caption{Repository structure}\label{tab:tree}\\
+\toprule
+\textbf{Path} & \textbf{Content}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Path} & \textbf{Content}\\
+\midrule
+\endhead
+\code{modules/soc_top/} & top level \code{soc.sv}, directed testbench \code{soc_tb.sv}, CV32E40P connection test \code{cv32_smoke_tb.sv}\\
+\code{modules/picorv32/} & PicoRV32 core (\code{picorv32.v}) and its AXI wrapper\\
+\code{modules/cv32e40p/} & CV32E40P wrapper with TCMs, AXI manager port, TCM subordinate port, control registers (SystemRDL and generated register block)\\
+\code{modules/npu_wrapper/} & NPU wrapper, SystemRDL and generated register block\\
+\code{modules/data_sampler_wrapper/} & data sampler, SystemRDL and generated register block\\
+\code{modules/dma/} & AXI read and write DMA engines\\
+\code{modules/sram_node/} & AXI SRAM (\code{axi_ram_module}), SRAM model \code{sram_behavioral}, init file\\
+\code{modules/spi/} & SPI slave with AXI manager port\\
+\code{modules/cpu_bfm/} & CPU bus functional model (simulation)\\
+\code{modules/lpddr4/} & LPDDR4 behavioural model (not integrated)\\
+\code{include/} & \code{axi_typedefs.svh}: the AXI types of the SoC\\
+\code{firmware/} & startup code, HAL, tests, FreeRTOS port and demo; CV32E40P startup code, worker and two-core host test (\code{firmware/cv32e40p/})\\
+\code{app/} & minimal example program and linker script\\
+\code{verification/} & firmware testbench, UVM environment, regression and coverage scripts\\
+\code{fpga/} & Vivado flow, file list, constraints\\
+\code{asic/ihp130/} & IHP SG13G2 flow: scripts, SDC, pad ring, SRAM and DMA FIFO macro wrappers\\
+\code{deps/} & third-party IP as git submodules (Section~\ref{sec:deps})\\
+\code{sources.f} & simulation file list\\
+\code{run_soc_tb.sh} & simulation runner\\
+\code{docs/} & block diagrams and this manual\\
+\bottomrule
+\end{longtable}
+
+\section{Standards compliance}
+\begin{itemize}
+  \item AMBA AXI4 and AXI4-Lite (system bus, register blocks); no AXI atomics
+        (ATOP) are generated.
+  \item RISC-V: RV32I (PicoRV32); RV32IMC with Zfinx (CV32E40P).
+  \item OBI 1.x (CV32E40P memory interface, PULP \code{obi} package).
+  \item SystemRDL 2.0 (register descriptions).
+  \item IEEE 1800-2017 SystemVerilog; IEEE 1800.2-2020 UVM.
+\end{itemize}
+
+% =============================================================================
+\chapter{Functional description}\label{ch:func}
+% =============================================================================
+
+\section{Clocks}\label{sec:clocks}
+The SoC has two clock domains (Table~\ref{tab:clocks}).
+
+\begin{table}[!htbp]
+\centering
+\caption{Clock domains}\label{tab:clocks}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Clock} & \textbf{Target frequency} & \textbf{Clocks}\\
+\midrule
+\code{clk_i} & 100~MHz (simulation, FPGA), 143~MHz (ASIC) & everything except the SPI front end\\
+\code{spi_sclk_i} & 50~MHz (FPGA), 25~MHz (ASIC) maximum & SPI receive/transmit logic\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The two clocks are asynchronous. The only crossing is inside the SPI slave:
+dual-clock FIFOs (token-ring FIFOs from the PULP SPI slave) carry commands and
+data between \code{spi_sclk_i} and \code{clk_i}. The SPI slave also contains a
+clock inverter and a clock multiplexer controlled by \code{test_mode_i}
+(normal operation: inverted SPI clock).
+
+\cautionbox{On an FPGA, the inverted and multiplexed SPI clock runs through
+LUTs instead of the clock network. This is acceptable for a prototype; for a
+board design replace \code{pulp_clock_inverter} and \code{pulp_clock_mux2} by
+FPGA clock primitives.}
+
+\section{Resets}\label{sec:resets}
+\begin{itemize}
+  \item \code{rst_ni} is the only reset: active low, asserted asynchronously.
+        All own RTL and the PULP IP use asynchronous reset flip-flops; the
+        generated register blocks reset synchronously from the same signal.
+  \item De-assert \code{rst_ni} synchronously to \code{clk_i} (reset
+        synchronizer on the board or in the chip top). The SPI domain is reset
+        by the same input; the SPI interface must stay idle
+        (\code{spi_cs_i} = 1) while the reset is active.
+  \item Hold \code{rst_ni} low for at least 10 \code{clk_i} cycles.
+  \item \textbf{CV32E40P core reset:} with a CV32E40P, software can hold the
+        core alone in reset (\reg{REG_CTRL}.\code{core_reset},
+        Section~\ref{sec:cv32}). It comes from a flip-flop clocked by
+        \code{clk_i} (no glitches, released synchronously) and is combined
+        with \code{rst_ni}. The TCMs, their subordinate port and the control
+        registers stay on \code{rst_ni}.
+  \item \textbf{Simulation:} the asynchronous resets act on an edge. Start the
+        reset at 1 and pull it to 0 after a short time, as the testbenches
+        do; a reset that is 0 from time 0 does not reset all flip-flops.
+\end{itemize}
+
+\section{Interconnect}\label{sec:xbar}
+The crossbar is the PULP \code{axi_xbar} (\code{deps/axi}). Its configuration
+is in \code{soc.sv}, section~8 (Table~\ref{tab:xbarcfg}).
+
+\begin{table}[!htbp]
+\centering
+\caption{Crossbar configuration}\label{tab:xbarcfg}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Meaning}\\
+\midrule
+\code{NoSlvPorts} & 5 (6 with \code{"BOTH"}) & manager ports\\
+\code{NoMstPorts} & 4 (6 with a CV32E40P) & subordinate ports\\
+\code{NoAddrRules} & 4 (7 with a CV32E40P) & address rules (ITCM and DTCM are two rules of port 4)\\
+\code{MaxMstTrans}, \code{MaxSlvTrans} & 8, 8 & outstanding transactions per port\\
+\code{LatencyMode} & \code{CUT_ALL_AX | CUT_MST_PORTS} & register cut in all address channels and in all channels in front of the subordinates: no combinational path from a manager into a subordinate; latency reads +1, writes +2 cycles, full throughput\\
+\code{AxiIdWidthSlvPorts} & 4 & ID width at the manager ports\\
+\code{AxiAddrWidth}, \code{AxiDataWidth} & 32, 64 & \\
+\code{UniqueIds} & 0 & \\
+\code{PipelineStages} & 0 & \\
+default port & disabled & an unmapped address gets DECERR\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Manager ports.}
+\begin{table}[!htbp]
+\centering
+\caption{Crossbar manager ports}\label{tab:mports}
+\begin{tabularx}{\linewidth}{@{}clX@{}}
+\toprule
+\textbf{Port} & \textbf{Manager} & \textbf{Reaches}\\
+\midrule
+0 & CPU BFM (simulation only; tied off for synthesis) & all subordinates\\
+1 & NPU DMA (read and write) & Data SRAM only\\
+2 & Data sampler DMA (write) & Data SRAM only\\
+3 & PicoRV32, or CV32E40P with \code{Cpu = "CV32E40P"} & all subordinates (the CV32E40P not its own TCM port)\\
+4 & SPI slave & all subordinates\\
+5 & CV32E40P (\code{Cpu = "BOTH"} only) & all subordinates except its own TCM port\\
+\bottomrule
+\end{tabularx}
+\end{table}
+The DMAs are connected to the Data SRAM only (\code{XbarConnectivity}): fewer
+crossbar paths, less area. A DMA access to another address gets DECERR, which
+the DMA reports as an error code. The CV32E40P does not need a path to its own
+TCM port: it reaches its TCMs directly.
+
+\paragraph{Subordinate ports.}
+\begin{table}[!htbp]
+\centering
+\caption{Crossbar subordinate ports}\label{tab:sports}
+\begin{tabularx}{\linewidth}{@{}clX@{}}
+\toprule
+\textbf{Port} & \textbf{Subordinate} & \textbf{Remarks}\\
+\midrule
+0 & Exec SRAM & \\
+1 & NPU configuration port & \\
+2 & Data sampler configuration port & \\
+3 & Data SRAM & the only target of the DMAs\\
+4 & CV32E40P TCM port & only with a CV32E40P; ITCM and DTCM\\
+5 & CV32E40P control registers & only with a CV32E40P\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{IDs.} Managers use 4-bit IDs (\code{TB_ID_W_SLV}). The crossbar
+adds the index of the manager port above them so that it can route the response
+back: $4 + \lceil\log_2(\text{ports})\rceil = 7$ bits, carried in the 8-bit ID
+field of the subordinate side (\code{TB_ID_W_MST}). A subordinate must return
+the full ID unchanged.
+
+\paragraph{Address map.} See Section~\ref{sec:memmap}. The SRAM windows have
+exactly the size of the SRAMs; an access behind the end gets DECERR instead of
+wrapping around. In \code{addr_decode} the end address of a rule is
+\emph{exclusive}; the four rules of the base map use start + size $- 1$, so
+the last byte of each of these windows is not mapped (erratum,
+Appendix~\ref{app:errata}). The CV32E40P rules use start + size.
+
+\paragraph{Order of writes.} A manager that uses one AXI ID (CPUs, SPI) gets
+its writes done in order, also to different subordinates: the crossbar holds a
+transaction to another subordinate until the earlier ones with the same ID are
+answered. Software relies on this for doorbells: data first, then the
+doorbell write.
+
+\section{Memories}\label{sec:mem}
+\subsection{Exec SRAM and Data SRAM}
+Both are \code{axi_ram_module} instances (\code{modules/sram_node/axi_sram_node.sv}):
+\begin{itemize}
+  \item PULP \code{axi_to_mem} converts AXI4 (bursts, strobes) into single-cycle
+        memory accesses; one memory access per cycle, read data one cycle later.
+  \item The memory itself is an \code{sram_behavioral} instance: 64-bit words,
+        byte enables, registered read data. Depth \code{ExecMemDepth} and
+        \code{DataMemDepth} = 4096 words (32~KiB) in \code{soc.sv}.
+  \item \code{InitFile} loads a \code{$readmemh} file at time 0 (simulation,
+        FPGA bitstream). The paths in \code{soc.sv} are absolute and must be
+        adapted; a missing file only gives a warning.
+\end{itemize}
+The Exec SRAM holds the PicoRV32 program; the Data SRAM holds data, stacks and
+all DMA buffers. Both are reachable by every manager that has a path
+(Table~\ref{tab:mports}).
+
+\subsection{Technology mapping}
+\code{sram_behavioral} is the single point where a memory meets the technology.
+A flow replaces it by a file with the same module name, parameters and ports:
+\begin{itemize}
+  \item FPGA: the behavioural model is written so that Vivado infers block RAM.
+  \item ASIC: \code{asic/ihp130/sram/sram_behavioral_ihp.sv} instantiates the
+        IHP macro \code{RM_IHPSG13_1P_1024x64_c2_bm_bist} (1024$\times$64 bit,
+        8~KiB). It supports only this size today; \code{InitFile} is ignored
+        (an ASIC SRAM cannot be preloaded: programs are loaded through SPI).
+\end{itemize}
+
+\section{PicoRV32 processor}\label{sec:pico}
+\code{cpu_picorv32_axi} wraps the PicoRV32 core (\code{picorv32_axi}) for the
+64-bit system bus.
+
+\begin{table}[!htbp]
+\centering
+\caption{PicoRV32 configuration}\label{tab:picocfg}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Effect}\\
+\midrule
+\code{PROGADDR_RESET} & \hex{0000\_0000} & reset vector (Exec SRAM)\\
+\code{PROGADDR_IRQ} & \hex{0000\_0010} & interrupt entry\\
+\code{ENABLE_MUL}, \code{ENABLE_DIV} & 0 & RV32I only; compile with \code{-march=rv32i}\\
+\code{ENABLE_COUNTERS} & 0 & no \code{rdcycle}/\code{rdinstret}\\
+\code{BARREL_SHIFTER} & 1 & single-cycle shifts\\
+\code{ENABLE_IRQ}, \code{ENABLE_IRQ_QREGS}, \code{ENABLE_IRQ_TIMER} & 1 & PicoRV32 interrupt scheme with q-registers and timer\\
+\code{MASKED_IRQ} & \hex{FFFF\_FFE0} & IRQ 31..5 not used; with \code{Irq5} = 1: \hex{FFFF\_FFC0}, IRQ 31..6 not used\\
+\code{LATCHED_IRQ} & \hex{FFFF\_FFE7} & IRQ 4 and 3 level-sensitive; with \code{Irq5} = 1: \hex{FFFF\_FFC7}, also IRQ 5\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Bus interface.} The core has a 32-bit AXI4-Lite port. The wrapper
+places a 32-bit write on the upper or lower half of the 64-bit bus according to
+address bit~2 (data and strobes), selects the read half the same way, and
+converts AXI4-Lite into AXI4 with \code{axi_lite_to_axi}. The PicoRV32 issues
+one access at a time; every instruction fetch crosses the crossbar.
+
+The wrapper parameter \code{Irq5} is 1 only with \code{Cpu = "BOTH"}: IRQ~5
+(the CV32E40P doorbell) is then used; in the other configurations the core is
+the same as before.
+
+\paragraph{Trap.} \code{cpu_trap} goes high when the core stops (e.g. an ECALL
+while IRQ~1 is masked). In synthesis it is the output \code{cpu_trap_o}.
+
+\section{CV32E40P processor}\label{sec:cv32}
+Present with \code{Cpu = "CV32E40P"} or \code{"BOTH"}. Module
+\code{cpu_cv32e40p_axi} (\code{modules/cv32e40p/}). The block has one AXI
+manager port (the core's accesses to the system) and two AXI subordinate ports:
+the TCM port (crossbar port~4) and the control port (crossbar port~5).
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[font=\small,
+  blk/.style={draw,thick,rounded corners=2pt,align=center,minimum height=0.9cm,fill=white},
+  bus/.style={-{Latex[length=2mm]},thick}]
+  \node[blk,fill=blue!8,minimum width=2.6cm,minimum height=2.4cm] (core) at (0,0) {CV32E40P\\RV32IMC\\+ FPU (FP32)};
+  \node[blk,minimum width=1.8cm] (dec) at (4.0,-0.6) {address\\decode};
+  \node[blk,minimum width=1.9cm] (arb) at (7.0,0.9) {ITCM arbiter\\(port, data,\\fetch)};
+  \node[blk,minimum width=1.9cm] (darb) at (7.0,-0.9) {DTCM arbiter\\(port, data)};
+  \node[blk,fill=green!8,minimum width=2.0cm] (itcm) at (10.0,0.9) {ITCM 64 KiB\\\code{i_itcm}};
+  \node[blk,fill=green!8,minimum width=2.0cm] (dtcm) at (10.0,-0.9) {DTCM 64 KiB\\\code{i_dtcm}};
+  \node[blk,fill=orange!12,minimum width=2.0cm] (o2a) at (4.0,-2.4) {\code{obi_to_axi}};
+  \node[font=\scriptsize,align=center] (xb) at (7.4,-2.4) {to the crossbar\\(manager port, AXI4)};
+  \node[blk,fill=orange!12,minimum width=2.0cm] (a2m) at (7.0,2.9) {\code{axi_to_mem}\\2 halves / beat};
+  \node[font=\scriptsize,align=center] (tp) at (10.4,2.9) {TCM port\\(crossbar port 4)};
+  \node[blk,fill=green!8,minimum width=2.6cm] (regs) at (0,-3.6) {control registers\\(PeakRDL)};
+  \node[font=\scriptsize,align=center] (cp) at (10.4,-3.6) {control port\\(crossbar port 5)};
+  \draw[bus] ($(core.east)+(0,0.9)$) -- node[above,font=\scriptsize]{instr (OBI)} (arb.west |- {$(core.east)+(0,0.9)$});
+  \draw[bus] (core.east |- dec) -- node[above,font=\scriptsize]{data (OBI)} (dec);
+  \draw[bus] (dec.north) |- ($(arb.west)+(0,-0.35)$);
+  \draw[bus] (dec) -- (darb.west |- dec);
+  \draw[bus] (dec) -- (o2a);
+  \draw[bus] (o2a) -- (xb);
+  \draw[bus] (arb) -- (itcm);
+  \draw[bus] (darb) -- (dtcm);
+  \draw[bus] (tp) -- (a2m);
+  \draw[bus] (a2m) -- (arb);
+  \draw[bus] (a2m.east) -- ++(0.5,0) |- ($(darb.east)+(0,0.25)$);
+  \draw[bus] (cp) -- (regs);
+  \draw[-{Latex[length=2mm]},thick,red!60!black] (regs.north) -- node[left,font=\scriptsize,align=right]{core reset, fetch\_en,\\doorbell (irq 16)} (core.south);
+  \node[draw,dashed,inner sep=8pt,fit=(core)(itcm)(dtcm)(o2a)(a2m)(regs)(xb),label={[font=\scriptsize]above:\code{cpu_cv32e40p_axi}}] {};
+\end{tikzpicture}}
+\caption{CV32E40P block}\label{fig:cv32}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{CV32E40P configuration}\label{tab:cv32cfg}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Effect}\\
+\midrule
+\code{FPU} & 1 & CVFPU, single precision (FP32)\\
+\code{ZFINX} & 1 & floating point values in the integer registers (no FP register file); compile with \code{-march=rv32imc_zfinx_zicsr}\\
+\code{FPU_ADDMUL_LAT}, \code{FPU_OTHERS_LAT} & 0, 0 & no pipeline stages in the FPU\\
+\code{COREV_PULP} & 1 & PULP extensions (\code{cv.*}): e.g.\ \code{cv.cnt} (popcount), post-increment loads, hardware loops; need the CORE-V GCC or inline assembly\\
+\code{COREV_CLUSTER} & 0 & \code{pulp_clock_en_i} tied to 0 (unused)\\
+\code{NUM_MHPMCOUNTERS} & 1 & \\
+\code{mtvec_addr_i} & \hex{3000\_0000} & vector table at the start of the ITCM (vectored mode after reset)\\
+\code{boot_addr_i} & \hex{3000\_0080} & first instruction, after the 32-entry vector table\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Local memories.} The ITCM (\code{ITCM_BASE} = \hex{3000\_0000})
+and the DTCM (\code{DTCM_BASE} = \hex{3010\_0000}) are \code{sram_behavioral}
+instances, 32 bits wide, single port, \code{ITCM_BYTES} and \code{DTCM_BYTES}
+= 64~KiB (powers of two, bases aligned to the size; \code{soc.sv} passes the
+same values to its address map). The core's own accesses are decoded inside
+the wrapper and never reach the crossbar; they are granted at once and
+answered in the next cycle.
+
+\paragraph{Arbitration.} Each TCM serves one access per cycle. Order of
+priority:
+\begin{itemize}
+  \item ITCM: 1.~TCM port, 2.~data port (constants, code written as data),
+        3.~instruction fetch;
+  \item DTCM: 1.~TCM port, 2.~data port.
+\end{itemize}
+The loser waits (\code{gnt} = 0) and tries again in the next cycle. The TCM
+port goes first because its traffic always ends (a transfer of a known
+length): the core waits only for a short time. With the core first, a busy
+core could block a loader for ever. Taped-out designs with single-port TCMs use
+the same scheme; it lets each TCM be one single-port macro.
+
+\paragraph{TCM port.} PULP \code{axi_to_mem} (\code{deps/axi}) turns AXI4
+(bursts, strobes) into memory accesses. It cuts every 64-bit beat into two
+32-bit halves and expects one answer per half, also for writes. Both halves go
+to the same TCM, so they are served one after the other in a fixed order (lower
+half, upper half: pointer \code{s_ptr_q}); a granted half is answered exactly
+one cycle later. One beat therefore takes at least two cycles. The fixed order
+keeps the answers in order even if \code{axi_to_mem} is given deeper FIFOs.
+AXI atomics are not supported (no manager of the SoC sends them).
+
+\paragraph{System bus access.} All other addresses go to the crossbar through
+\code{obi_to_axi} (\code{pulp-platform/axi_obi}): AXI4, AXI ID 0, the 32-bit
+word on the half of the 64-bit bus given by address bit~2, up to two accesses
+in flight (\code{MaxAxiReq} = 2, the depth of the core's load/store unit),
+answers in order. To keep the answers in program order, a local access waits
+while crossbar accesses are open.
+
+\paragraph{Start and reset.} The core starts when \code{fetch_en_i}
+(top-level parameter \code{Cv32FetchEn}, default 0) or
+\reg{REG_CTRL}.\code{fetch_en} is 1. Once started, the CV32E40P ignores
+\code{fetch_enable_i}: it is stopped with \reg{REG_CTRL}.\code{core_reset}
+= 1, which holds the core (only the core) in reset. The release waits until no
+AXI access of the core is open (\code{in_reset_q}): an answer to an access
+from before the reset goes to the core while it is still in reset and is
+dropped; it never reaches the restarted core. \code{Cv32ItcmInit} names a
+\code{$readmemh} file for the ITCM (one 32-bit word per line), as an
+alternative to loading.
+
+\paragraph{Doorbells.} Two register bits connect the CV32E40P with a host CPU
+(Section~\ref{sec:cv32regs}): \reg{REG_DB_CV32}.\code{pending} is the core's
+fast interrupt~16; \reg{REG_DB_PICO}.\code{pending} is the output
+\code{db_host_irq_o}, IRQ~5 of the PicoRV32 with \code{Cpu = "BOTH"}. A write
+to a \code{SET} register sets \code{pending}; the receiver clears it (write 1).
+A set and a clear in the same cycle: the set wins (SystemRDL
+\code{precedence = hw}), so no ring is lost.
+
+\paragraph{Limitations.} No debug module, no timer (irq~7 is 0), no bus error
+input (an AXI error response is ignored), no DMA into the TCMs
+(Appendix~\ref{app:errata}).
+
+\section{NPU wrapper}\label{sec:npu}
+\code{npu_wrapper} is the slot for an accelerator. In this issue the
+accelerator is a stub that adds 1 to every 32-bit half of each 64-bit word.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  blk/.style={draw,thick,rounded corners=2pt,align=center,minimum height=0.9cm,fill=white},
+  bus/.style={-{Latex[length=2mm]},thick}]
+  \node[blk] (cfg) at (0,1.2) {config port\\AXI4};
+  \node[blk] (a2l) at (2.8,1.2) {\code{axi_to_axi_lite}};
+  \node[blk,fill=green!8] (regs) at (6.0,1.2) {register block\\(PeakRDL)};
+  \node[blk] (skid) at (6.0,-0.4) {descriptor\\skid buffers};
+  \node[blk,fill=blue!8] (rdma) at (2.8,-2.0) {read DMA\\\code{axi_dma_rd}};
+  \node[blk,fill=purple!8] (stub) at (6.0,-2.0) {NPU stub\\+1 per word};
+  \node[blk,fill=blue!8] (wdma) at (9.2,-2.0) {write DMA\\\code{axi_dma_wr}};
+  \node[blk] (mport) at (6.0,-3.8) {data port AXI4 (to crossbar port 1)};
+  \draw[bus] (cfg) -- (a2l);
+  \draw[bus] (a2l) -- (regs);
+  \draw[bus] (regs) -- (skid);
+  \draw[bus] (skid) -| (rdma);
+  \draw[bus] (skid) -| (wdma);
+  \draw[bus] (rdma) -- node[above,font=\scriptsize]{AXIS} (stub);
+  \draw[bus] (stub) -- node[above,font=\scriptsize]{AXIS} (wdma);
+  \draw[bus] (rdma) |- (mport);
+  \draw[bus] (wdma) |- (mport);
+  \draw[-{Latex[length=2mm]},thick,dashed] (wdma.north) |- node[right,pos=0.25,font=\scriptsize]{status} (regs.east);
+  \node[font=\scriptsize] at (9.4,1.9) {\code{irq_o}};
+  \draw[-{Latex[length=2mm]},thick,red!60!black] (regs.north east) -- (9.0,1.7);
+\end{tikzpicture}
+\caption{NPU wrapper}\label{fig:npu}
+\end{figure}
+
+\paragraph{Configuration path.} The AXI4 configuration port is converted to
+AXI4-Lite (\code{axi_to_axi_lite}, 2 outstanding reads and writes) and drives
+the register block generated from \code{npu_wrapper_regs.rdl}. A 32-bit write at
+an address with bit~2 set is taken from the upper half of the 64-bit bus.
+
+\paragraph{DMA engines.} \code{axi_dma_rd} and \code{axi_dma_wr} (A.~Forencich,
+MIT license): 64-bit AXI and AXIS, bursts of up to 16 beats, 20-bit length
+(up to 1~MiB $-$ 1 bytes), no scatter-gather, \textbf{no unaligned transfers}
+(addresses must be 8-byte aligned). A partial last beat is written with
+strobes. Bursts do not cross 4~KiB boundaries (handled by the DMA). Both DMAs
+share the data port: the read DMA uses AR/R, the write DMA AW/W/B.
+
+\paragraph{Descriptor skid buffers.} A start pulse (\reg{REG_RDMA_CTRL},
+\reg{REG_WDMA_CTRL}) loads a descriptor (address, length) that is held until
+the DMA accepts it. A start while the previous descriptor of the same DMA is
+still pending is ignored.
+
+\paragraph{Status and interrupt.} Per DMA a counter of queued transfers gives
+\code{busy}; the DMA status sets \code{done} and, on an error, \code{error} and
+\code{err_code}. \code{irq_o} = \reg{REG_WDMA_STATUS}.\code{done} AND
+\reg{REG_IRQ_EN}.\code{done} (level).
+
+\section{Data sampler}\label{sec:ds}
+\code{data_sampler} has the same configuration path as the NPU and one write
+DMA (same engine and limits). Instead of a sensor it contains a sample
+generator: when the DMA accepts a descriptor with a length of at least 8 bytes,
+it streams \code{length/8} 64-bit beats with the values 2, 3, 4, \ldots\
+(the counter restarts at 2 for every transfer). \code{irq_o} =
+\reg{REG_WDMA_STATUS}.\code{done} AND \reg{REG_IRQ_EN}.\code{done}.
+
+\section{SPI slave}\label{sec:spi}
+\code{axi_spi_slave} (PULP, \code{modules/spi/}) lets an external SPI master
+(microcontroller, FPGA, USB-SPI adapter) read and write the whole address space
+of the SoC as an AXI manager (port~4). It is the program loading path of the
+ASIC.
+
+\paragraph{Protocol.} SPI mode~0: \code{spi_cs_i} active low; the slave samples
+on the rising edge of \code{spi_sclk_i}, MSB first, and drives its outputs on
+the falling edge. A transaction is: 8-bit command, 32-bit address, then data.
+Memory data is transferred in 32-bit words; the address increments by 4 per
+word, and every word becomes one AXI access (on the correct half of the
+64-bit bus). A read inserts dummy cycles (default 32) while the slave fetches
+the data over AXI.
+
+\begin{table}[!htbp]
+\centering
+\caption{SPI commands}\label{tab:spicmd}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Code} & \textbf{Command} & \textbf{Description}\\
+\midrule
+\hex{02} & write memory & address, then 32-bit words\\
+\hex{0B} & read memory & address, dummy cycles, then 32-bit words\\
+\hex{01} / \hex{05} & write / read reg0 & bit~0: enable QPI (four data lines)\\
+\hex{11} / \hex{07} & write / read reg1 & number of dummy cycles (reset 32)\\
+\hex{20} / \hex{21} & write / read reg2 & wrap length, low byte\\
+\hex{30} / \hex{31} & write / read reg3 & wrap length, high byte\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\code{spi_mode_o} shows the active mode (single or quad) for the pad
+direction control.
+
+\section{Interrupts}\label{sec:irq}
+\begin{table}[!htbp]
+\centering
+\caption{Interrupt map}\label{tab:irq}
+\begin{tabularx}{\linewidth}{@{}lp{2.1cm}p{3.2cm}X@{}}
+\toprule
+\textbf{CPU} & \textbf{Line} & \textbf{Source} & \textbf{Type / clearing}\\
+\midrule
+PicoRV32 & IRQ 0 & built-in timer & \code{timer} instruction; counts down every cycle, IRQ at 0\\
+PicoRV32 & IRQ 1 & ECALL, EBREAK, illegal instruction & never mask (the core traps on an ECALL while IRQ 1 is masked)\\
+PicoRV32 & IRQ 2 & bus error (misaligned access) & never mask\\
+PicoRV32 & IRQ 3 & NPU job done & level; clear \reg{REG_WDMA_STATUS}.\code{done}\\
+PicoRV32 & IRQ 4 & data sampler done & level; clear \reg{REG_WDMA_STATUS}.\code{done}\\
+PicoRV32 & IRQ 5 & CV32E40P doorbell & level, only with \code{Cpu = "BOTH"}; clear \reg{REG_DB_PICO}.\code{pending} (write 1)\\
+CV32E40P & irq 11 (MEI) & NPU OR sampler done & level, only with \code{Cpu = "CV32E40P"}; software reads both status registers\\
+CV32E40P & irq 16 (fast) & doorbell & level; clear \reg{REG_DB_CV32}.\code{pending} (write 1)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The CV32E40P takes interrupts in vectored mode: interrupt $i$ jumps to
+\code{mtvec} + $4i$ (doorbell: \hex{3000\_0040}), exceptions to \code{mtvec}.
+
+\notebox{An interrupt handler that clears a level interrupt through the
+crossbar should read the register back before it returns: the clear is then
+done and the line is low, so the same interrupt is not taken twice. The
+firmware handlers of both CPUs do this.}
+
+\section{Simulation-only components}\label{sec:simonly}
+\begin{itemize}
+  \item \textbf{CPU BFM} (\code{cpu_bfm}, port~0): tasks \code{axi_write},
+        \code{axi_read}, \code{read_all}; driven by the directed testbench and
+        by the UVM agent. Removed for synthesis (\code{SYNTHESIS}).
+  \item \textbf{Simulation console}: both CPU wrappers watch writes to
+        \hex{2000\_0000} (one character) and \hex{2000\_0004} (exit code, 0 =
+        pass) and print them as \code{[FW] ...} (PicoRV32) and
+        \code{[CV32] ...} (CV32E40P). The addresses are not mapped:
+        in hardware the write gets DECERR, which the CPUs ignore.
+  \item \textbf{Interconnect debug engine} (\code{DEBUG_PRINT}): AXI protocol
+        checks at all crossbar ports (valid during reset, stability of
+        payload until handshake) and a log of all handshakes.
+  \item \textbf{LPDDR4 model} (\code{modules/lpddr4/}): AXI4 DRAM model with
+        bank, refresh and activation timing; not in the file lists.
+\end{itemize}
+
+% =============================================================================
+\chapter{Programmer's model}\label{ch:prog}
+% =============================================================================
+
+\section{Memory map}\label{sec:memmap}
+\begin{table}[!htbp]
+\centering
+\caption{System memory map}\label{tab:memmap}
+\begin{tabularx}{\linewidth}{@{}lllX@{}}
+\toprule
+\textbf{Start} & \textbf{End} & \textbf{Size} & \textbf{Target}\\
+\midrule
+\hex{0000\_0000} & \hex{0000\_7FFF} & 32 KiB & Exec SRAM (crossbar port 0)\\
+\hex{1000\_0000} & \hex{1000\_7FFF} & 32 KiB & Data SRAM (port 3)\\
+\hex{2000\_0000} & \hex{2000\_0007} & 8 B & simulation console (not mapped, DECERR)\\
+\hex{3000\_0000} & \hex{3000\_FFFF} & 64 KiB & CV32E40P ITCM (port 4; the CV32E40P directly)\\
+\hex{3010\_0000} & \hex{3010\_FFFF} & 64 KiB & CV32E40P DTCM (port 4; the CV32E40P directly)\\
+\hex{4000\_0000} & \hex{4000\_FFFF} & 64 KiB & NPU registers (port 1)\\
+\hex{4001\_0000} & \hex{4001\_FFFF} & 64 KiB & data sampler registers (port 2)\\
+\hex{4002\_0000} & \hex{4002\_FFFF} & 64 KiB & CV32E40P control registers (port 5)\\
+other & & & DECERR\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Access rules.}
+\begin{itemize}
+  \item Registers are 32 bits wide; access them with 32-bit loads and stores.
+        Offsets inside a register window that are not listed read as 0 and
+        ignore writes.
+  \item SRAMs accept 8-, 16-, 32- and 64-bit accesses and AXI bursts.
+  \item DMA addresses must be 8-byte aligned; the DMAs reach only the Data
+        SRAM.
+  \item The CV32E40P rows exist only with a CV32E40P (otherwise DECERR). The
+        TCMs accept 8- to 64-bit accesses and bursts from the BFM, the SPI and
+        the PicoRV32 (\code{"BOTH"}); the DMAs cannot reach them.
+  \item The last byte of the base windows (\hex{0000\_7FFF},
+        \hex{1000\_7FFF}, \hex{4000\_FFFF}, \hex{4001\_FFFF}) is not mapped
+        (erratum, Appendix~\ref{app:errata}); aligned 32- and 64-bit accesses
+        to the last word work.
+\end{itemize}
+
+\section{Register summary}
+\begin{table}[!htbp]
+\centering
+\caption{NPU register summary (base \hex{4000\_0000})}\label{tab:npusum}
+\begin{tabularx}{\linewidth}{@{}llllX@{}}
+\toprule
+\textbf{Offset} & \textbf{Name} & \textbf{Type} & \textbf{Reset} & \textbf{Description}\\
+\midrule
+\hex{00} & \reg{REG_RDMA_ADDR}   & RW  & --- & read DMA source address\\
+\hex{04} & \reg{REG_RDMA_LEN}    & RW  & --- & read DMA length in bytes\\
+\hex{08} & \reg{REG_RDMA_CTRL}   & W1P & 0 & start the read DMA\\
+\hex{0C} & \reg{REG_WDMA_ADDR}   & RW  & --- & write DMA destination address\\
+\hex{10} & \reg{REG_WDMA_LEN}    & RW  & --- & write DMA length in bytes\\
+\hex{14} & \reg{REG_WDMA_CTRL}   & W1P & 0 & start the write DMA\\
+\hex{18} & \reg{REG_RDMA_STATUS} & mixed & 0 & read DMA status\\
+\hex{1C} & \reg{REG_WDMA_STATUS} & mixed & 0 & write DMA status\\
+\hex{20} & \reg{REG_IRQ_EN}      & RW  & 0 & interrupt enable\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{Data sampler register summary (base \hex{4001\_0000})}\label{tab:dssum}
+\begin{tabularx}{\linewidth}{@{}llllX@{}}
+\toprule
+\textbf{Offset} & \textbf{Name} & \textbf{Type} & \textbf{Reset} & \textbf{Description}\\
+\midrule
+\hex{00} & \reg{REG_WDMA_ADDR}   & RW  & --- & destination address of the samples\\
+\hex{04} & \reg{REG_WDMA_LEN}    & RW  & --- & transfer length in bytes\\
+\hex{08} & \reg{REG_WDMA_CTRL}   & W1P & 0 & launch the transfer\\
+\hex{0C} & \reg{REG_WDMA_STATUS} & mixed & 0 & status\\
+\hex{10} & \reg{REG_WDMA_ERR}    & RO  & 0 & error code of the last transfer\\
+\hex{14} & \reg{REG_IRQ_EN}      & RW  & 0 & interrupt enable\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{CV32E40P control register summary (base \hex{4002\_0000})}\label{tab:cv32sum}
+\begin{tabularx}{\linewidth}{@{}llllX@{}}
+\toprule
+\textbf{Offset} & \textbf{Name} & \textbf{Type} & \textbf{Reset} & \textbf{Description}\\
+\midrule
+\hex{00} & \reg{REG_CTRL}        & RW    & 0 & start, hold in reset\\
+\hex{04} & \reg{REG_STATUS}      & RO    & 0 & in reset, sleeping\\
+\hex{08} & \reg{REG_DB_CV32}     & W1C   & 0 & doorbell to the CV32E40P\\
+\hex{0C} & \reg{REG_DB_CV32_SET} & W1P   & 0 & ring the CV32E40P\\
+\hex{10} & \reg{REG_DB_PICO}     & W1C   & 0 & doorbell to the PicoRV32\\
+\hex{14} & \reg{REG_DB_PICO_SET} & W1P   & 0 & ring the PicoRV32\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\notebox{``---'' means the register has no reset value: its content is
+undefined after reset. Software must program address and length before every
+start. The source of all register blocks is the SystemRDL file; after a change,
+regenerate with PeakRDL (Section~\ref{sec:regen}) and update this manual.}
+
+\section{NPU registers}
+\subsection{REG\_RDMA\_ADDR, REG\_WDMA\_ADDR}
+\reghead{\hex{00} (read DMA), \hex{0C} (write DMA)}{RW}{none (undefined)}
+\begin{bytefield}[bitwidth=0.9em,endianness=big]{32}
+\bitheader{0,31}\\
+\bitbox{32}{\code{value}}
+\end{bytefield}
+\begin{fieldtable}
+31:0 & \code{value} & RW & -- & byte address of the source (read DMA) or destination (write DMA) buffer in the Data SRAM; must be 8-byte aligned\\
+\end{fieldtable}
+
+\subsection{REG\_RDMA\_LEN, REG\_WDMA\_LEN}
+\reghead{\hex{04} (read DMA), \hex{10} (write DMA)}{RW}{none (undefined)}
+\begin{bytefield}[bitwidth=0.9em,endianness=big]{32}
+\bitheader{0,19,20,31}\\
+\bitbox{12}{\color{black!50}reserved}\bitbox{20}{\code{value}}
+\end{bytefield}
+\begin{fieldtable}
+31:20 & -- & Res & -- & reserved\\
+19:0 & \code{value} & RW & -- & transfer length in bytes (1 to $2^{20}-1$). The stub accelerator needs the same length for both DMAs\\
+\end{fieldtable}
+
+\subsection{REG\_RDMA\_CTRL, REG\_WDMA\_CTRL}
+\reghead{\hex{08} (read DMA), \hex{14} (write DMA)}{W1P}{0}
+\begin{bytefield}[bitwidth=0.9em,endianness=big]{32}
+\bitheader{0,1,31}\\
+\bitbox{31}{\color{black!50}reserved}\bitbox{1}{\tiny v}
+\end{bytefield}
+\begin{fieldtable}
+0 & \code{valid} & W1P & 0 & write 1: queue the descriptor (address, length) of this DMA. Ignored while the previous descriptor of the same DMA is still pending (\code{busy} = 1)\\
+\end{fieldtable}
+
+\subsection{REG\_RDMA\_STATUS, REG\_WDMA\_STATUS}
+\reghead{\hex{18} (read DMA), \hex{1C} (write DMA)}{mixed}{\hex{0000\_0000}}
+\begin{bytefield}[bitwidth=0.9em,endianness=big]{32}
+\bitheader{0,1,2,3,4,7,8,31}\\
+\bitbox{24}{\color{black!50}reserved}\bitbox{4}{\code{err_code}}\bitbox{1}{\tiny r}\bitbox{1}{\tiny e}\bitbox{1}{\tiny d}\bitbox{1}{\tiny b}
+\end{bytefield}
+\begin{fieldtable}
+31:8 & -- & Res & 0 & reserved\\
+7:4 & \code{err_code} & RO & 0 & error code of the last finished transfer: 0 none; read DMA 4 SLVERR, 5 DECERR; write DMA 6 SLVERR, 7 DECERR\\
+3 & -- & Res & 0 & reserved\\
+2 & \code{error} & W1C & 0 & a transfer finished with an error (sticky)\\
+1 & \code{done} & W1C & 0 & read DMA: the last beat was delivered to the NPU. Write DMA: the output is in memory, all write responses received (end of the job). Also cleared by the next start of the same DMA\\
+0 & \code{busy} & RO & 0 & a started transfer has not finished\\
+\end{fieldtable}
+
+\subsection{REG\_IRQ\_EN (NPU)}
+\reghead{\hex{20}}{RW}{0}
+\begin{fieldtable}
+31:1 & -- & Res & 0 & reserved\\
+0 & \code{done} & RW & 0 & 1: \code{irq_o} is high while \reg{REG_WDMA_STATUS}.\code{done} = 1\\
+\end{fieldtable}
+
+\section{Data sampler registers}
+\subsection{REG\_WDMA\_ADDR, REG\_WDMA\_LEN, REG\_WDMA\_CTRL}
+Same layout as the NPU registers at offsets \hex{00}, \hex{04}, \hex{08}. The
+length must be at least 8 bytes; use multiples of 8 (the generator produces
+\code{length/8} beats).
+
+\subsection{REG\_WDMA\_STATUS (sampler)}
+\reghead{\hex{0C}}{mixed}{0}
+\begin{fieldtable}
+31:2 & -- & Res & 0 & reserved\\
+1 & \code{done} & W1C & 0 & the samples are in memory (all write responses received); also cleared by the next launch\\
+0 & \code{busy} & RO & 0 & a launched transfer has not finished\\
+\end{fieldtable}
+
+\subsection{REG\_WDMA\_ERR}
+\reghead{\hex{10}}{RO}{0}
+\begin{fieldtable}
+31:4 & -- & Res & 0 & reserved\\
+3:0 & \code{error} & RO & 0 & error code of the last transfer: 0 none, 6 SLVERR, 7 DECERR\\
+\end{fieldtable}
+
+\subsection{REG\_IRQ\_EN (sampler)}
+\reghead{\hex{14}}{RW}{0}
+\begin{fieldtable}
+31:1 & -- & Res & 0 & reserved\\
+0 & \code{done} & RW & 0 & 1: \code{irq_o} is high while \reg{REG_WDMA_STATUS}.\code{done} = 1\\
+\end{fieldtable}
+
+\section{CV32E40P control registers}\label{sec:cv32regs}
+Source: \code{modules/cv32e40p/regs/cv32e40p_ctrl_regs.rdl}. Present only with
+a CV32E40P. Both CPUs, the SPI and the BFM reach them.
+
+\subsection{REG\_CTRL}
+\reghead{\hex{00}}{RW}{\hex{0000\_0000}}
+\begin{bytefield}[bitwidth=0.9em,endianness=big]{32}
+\bitheader{0,1,2,31}\\
+\bitbox{30}{\color{black!50}reserved}\bitbox{1}{\tiny r}\bitbox{1}{\tiny f}
+\end{bytefield}
+\begin{fieldtable}
+31:2 & -- & Res & 0 & reserved\\
+1 & \code{core_reset} & RW & 0 & 1: hold the core in reset (TCMs, ports and these registers keep running). 0: release; the release waits until no AXI access of the core is open (\reg{REG_STATUS}.\code{in_reset})\\
+0 & \code{fetch_en} & RW & 0 & 1: the core starts at the boot address \hex{3000\_0080} when it is out of reset. Writing 0 does not stop a running core (use \code{core_reset})\\
+\end{fieldtable}
+
+\subsection{REG\_STATUS}
+\reghead{\hex{04}}{RO}{\hex{0000\_0000}}
+\begin{fieldtable}
+31:2 & -- & Res & 0 & reserved\\
+1 & \code{sleep} & RO & 0 & the core sleeps in \code{wfi} (\code{core_sleep_o})\\
+0 & \code{in_reset} & RO & 0 & the core is held in reset\\
+\end{fieldtable}
+
+\subsection{REG\_DB\_CV32, REG\_DB\_PICO}
+\reghead{\hex{08} (to the CV32E40P), \hex{10} (to the PicoRV32)}{W1C}{\hex{0000\_0000}}
+\begin{fieldtable}
+31:1 & -- & Res & 0 & reserved\\
+0 & \code{pending} & W1C & 0 & the doorbell rang; the interrupt of the receiver is high while 1 (CV32E40P irq~16, PicoRV32 IRQ~5). Set by the \code{SET} register (the set wins over a clear in the same cycle)\\
+\end{fieldtable}
+
+\subsection{REG\_DB\_CV32\_SET, REG\_DB\_PICO\_SET}
+\reghead{\hex{0C}, \hex{14}}{W1P}{\hex{0000\_0000}}
+\begin{fieldtable}
+31:1 & -- & Res & 0 & reserved\\
+0 & \code{set} & W1P & 0 & write 1: ring the doorbell (\code{pending} = 1); reads 0\\
+\end{fieldtable}
+
+\section{Programming sequences}\label{sec:seq}
+\subsection{NPU job (polling)}
+\begin{enumerate}
+  \item Write the input data into the Data SRAM (8-byte aligned buffer).
+  \item Check \reg{REG_RDMA_STATUS}.\code{busy} = 0 and
+        \reg{REG_WDMA_STATUS}.\code{busy} = 0.
+  \item Program \reg{REG_RDMA_ADDR}, \reg{REG_RDMA_LEN}, \reg{REG_WDMA_ADDR},
+        \reg{REG_WDMA_LEN}.
+  \item Write 1 to \reg{REG_WDMA_CTRL} and to \reg{REG_RDMA_CTRL}.
+  \item Poll \reg{REG_WDMA_STATUS} until \code{done} = 1: the output is in
+        memory.
+  \item Check \code{error} in both status registers (and \code{err_code}).
+  \item Write \hex{6} to both status registers to clear \code{done} and
+        \code{error}.
+\end{enumerate}
+
+\begin{lstlisting}[language=C,caption={NPU job in C (firmware/common/soc.h)}]
+NPU_RDMA_ADDR = src;  NPU_RDMA_LEN = len;
+NPU_WDMA_ADDR = dst;  NPU_WDMA_LEN = len;
+NPU_WDMA_CTRL = 1;    NPU_RDMA_CTRL = 1;
+while (!(NPU_WDMA_STATUS & NPU_ST_DONE)) ;
+int err = (NPU_RDMA_STATUS | NPU_WDMA_STATUS) & NPU_ST_ERROR;
+NPU_RDMA_STATUS = NPU_ST_DONE | NPU_ST_ERROR;
+NPU_WDMA_STATUS = NPU_ST_DONE | NPU_ST_ERROR;
+\end{lstlisting}
+
+\subsection{NPU job (interrupt)}
+As above, but set \reg{REG_IRQ_EN}.\code{done} = 1 before the start and wait
+for IRQ~3. The handler clears \reg{REG_WDMA_STATUS}.\code{done} (write 1),
+which also clears the interrupt line.
+
+\subsection{Data sampler transfer}
+\begin{enumerate}
+  \item Check \reg{REG_WDMA_STATUS}.\code{busy} = 0.
+  \item Program \reg{REG_WDMA_ADDR} and \reg{REG_WDMA_LEN}; write 1 to
+        \reg{REG_WDMA_CTRL}.
+  \item Poll \reg{REG_WDMA_STATUS} until \code{done} = 1 (or wait for IRQ~4).
+  \item Read \reg{REG_WDMA_ERR}; write \hex{2} to \reg{REG_WDMA_STATUS}.
+\end{enumerate}
+
+\subsection{Starting, stopping and restarting the CV32E40P}
+\begin{enumerate}
+  \item Write \hex{2} to \reg{REG_CTRL} (\code{core_reset}); a core that never
+        started is already idle, the reset makes it sure.
+  \item Write the image into the ITCM from \hex{3000\_0000} on (vector table,
+        code at \hex{3000\_0080}, constants, initial values of \code{.data}),
+        and the input data into the DTCM.
+  \item Write \hex{1} to \reg{REG_CTRL}: out of reset, start.
+  \item Stop: write \hex{2}; \reg{REG_STATUS}.\code{in_reset} = 1 confirms it.
+        The TCMs keep their contents, so a restart (\hex{1}) can reuse the
+        image.
+\end{enumerate}
+
+\subsection{A job for the CV32E40P (doorbells)}
+The firmware (Chapter~\ref{ch:sw}) uses a mailbox at the DTCM base:
+\begin{enumerate}
+  \item Host: write the operands and the command into the mailbox, then write
+        1 to \reg{REG_DB_CV32_SET}.
+  \item CV32E40P (interrupt~16): write 1 to \reg{REG_DB_CV32}, read it back,
+        do the job, write the result and the state DONE, write 1 to
+        \reg{REG_DB_PICO_SET}.
+  \item Host (IRQ~5): write 1 to \reg{REG_DB_PICO}, read it back, read the
+        result.
+\end{enumerate}
+
+\begin{lstlisting}[language=C,caption={A job from the PicoRV32 (firmware/tests/cv32\_host\_test.c)}]
+mb->cmd = CV32_CMD_DOT;  mb->n = n;
+mb->x_addr = x;          mb->y_addr = y;
+CV32_DB_CV32_SET = 1u;                 /* ring the worker */
+while (db_count == seen) ;             /* IRQ 5 handler counts doorbells */
+if (mb->state == CV32_DONE) use(mb->result);
+\end{lstlisting}
+
+\subsection{Loading a program through SPI}
+\begin{itemize}
+  \item \textbf{CV32E40P:} write \hex{2} to \reg{REG_CTRL}, write the image
+        with command \hex{02} into the ITCM (\hex{3000\_0000}), write \hex{1}
+        to \reg{REG_CTRL}. This is the loading path of a chip with
+        \code{Cpu = "CV32E40P"}.
+  \item \textbf{PicoRV32:} let it wait in a loop; write the program with
+        command \hex{02} to the Exec SRAM; then make it jump there. There is no
+        software-visible reset control for the PicoRV32 in this issue.
+\end{itemize}
+
+\section{Boot}\label{sec:boot}
+\begin{itemize}
+  \item \textbf{PicoRV32:} starts at \hex{0000\_0000} after reset. The firmware
+        startup code (\code{crt0.S}) has the reset vector at \hex{00} and the
+        interrupt entry at \hex{10}, sets the stack, copies \code{.data},
+        clears \code{.bss} and calls \code{main()}.
+  \item \textbf{CV32E40P:} stays stopped after reset. It starts at
+        \hex{3000\_0080} (ITCM, after the vector table at \hex{3000\_0000})
+        when \reg{REG_CTRL}.\code{fetch_en} = 1 or \code{Cv32FetchEn} = 1. Its
+        startup code (\code{firmware/cv32e40p/crt0.S}) sets \code{gp} and
+        \code{sp}, copies \code{.data} from the ITCM to the DTCM, clears
+        \code{.bss} and calls \code{main()}. A fetch outside the ITCM is
+        reported as an error in simulation.
+\end{itemize}
+
+% =============================================================================
+\chapter{Integration guide}\label{ch:integ}
+% =============================================================================
+
+\section{Top-level interface}\label{sec:ports}
+\begin{longtable}{@{}p{2.8cm}p{0.7cm}p{1.3cm}p{1.5cm}p{\dimexpr\linewidth-6.3cm-8\tabcolsep}@{}}
+\caption{Ports of module \texttt{soc}}\label{tab:ports}\\
+\toprule
+\textbf{Port} & \textbf{Dir} & \textbf{Width} & \textbf{Domain} & \textbf{Description}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Port} & \textbf{Dir} & \textbf{Width} & \textbf{Domain} & \textbf{Description}\\
+\midrule
+\endhead
+\code{clk_i} & in & 1 & -- & system clock\\
+\code{rst_ni} & in & 1 & async & reset, active low (Section~\ref{sec:resets})\\
+\code{test_mode_i} & in & 1 & static & 0 in normal operation (selects the SPI clock path)\\
+\code{spi_sclk_i} & in & 1 & -- & SPI clock\\
+\code{spi_cs_i} & in & 1 & SPI & chip select, active low\\
+\code{spi_sdi0_i}..\code{spi_sdi3_i} & in & 1 each & SPI & data in (single SPI: line 0)\\
+\code{spi_sdo0_o}..\code{spi_sdo3_o} & out & 1 each & SPI & data out\\
+\code{spi_mode_o} & out & 2 & SPI & active SPI mode, for pad direction control\\
+\code{cpu_trap_o} & out & 1 & \code{clk_i} & PicoRV32 trap; \emph{only with} \code{SYNTHESIS} defined\\
+\bottomrule
+\end{longtable}
+
+\cautionbox{Vivado and Yosys remove logic that cannot affect an output pin.
+\code{cpu_trap_o} exists for this reason in synthesis; when the SoC is used as a
+block inside a larger design, keep at least one observable output.}
+
+\section{Parameters}
+\begin{table}[!htbp]
+\centering
+\caption{Parameters of module \texttt{soc}}\label{tab:params}
+\begin{tabularx}{\linewidth}{@{}lllX@{}}
+\toprule
+\textbf{Parameter} & \textbf{Type} & \textbf{Default} & \textbf{Description}\\
+\midrule
+\code{SocAddrWidth} & int & 32 & address width (must match \code{axi_typedefs.svh})\\
+\code{SocDataWidth} & int & 64 & data width (must match)\\
+\code{SocIdWidth} & int & 4 & manager ID width (must match)\\
+\code{Cpu} & string & \code{"PICORV32"} & Section~\ref{sec:configs}\\
+\code{Cv32FetchEn} & bit & 0 & 1: the CV32E40P starts right after reset (e.g.\ with \code{Cv32ItcmInit}); 0: it waits for \reg{REG_CTRL}.\code{fetch_en}\\
+\code{Cv32ItcmInit} & string & \code{""} & \code{$readmemh} file of the ITCM\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Local parameters to know: \code{ExecMemDepth}, \code{DataMemDepth} (SRAM sizes
+in 64-bit words) and the \code{InitFile} paths of the two SRAMs in
+\code{soc.sv}; \code{Cv32ItcmBase}, \code{Cv32DtcmBase},
+\code{Cv32ItcmBytes}, \code{Cv32DtcmBytes} and \code{Cv32CtrlBase} in
+\code{soc.sv}, which set both the address map and the CV32E40P wrapper
+(\code{ITCM_BASE}, \code{ITCM_BYTES}, \ldots).
+The bus widths come from \code{include/axi_typedefs.svh}; the parameters of
+\code{soc} must agree with it.
+
+\section{Dependencies}\label{sec:deps}
+All third-party IP is pinned as git submodules; initialize with
+\code{git submodule update --init} (or clone with \code{--recursive}).
+
+\begin{longtable}{@{}p{3.2cm}p{4.0cm}p{2.1cm}p{\dimexpr\linewidth-9.3cm-6\tabcolsep}@{}}
+\caption{Third-party IP}\label{tab:deps}\\
+\toprule
+\textbf{IP} & \textbf{Source} & \textbf{License} & \textbf{Used for}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{IP} & \textbf{Source} & \textbf{License} & \textbf{Used for}\\
+\midrule
+\endhead
+\code{deps/axi} & pulp-platform/axi & Solderpad 0.51 & crossbar, converters, \code{axi_to_mem}\\
+\code{deps/common_cells} & pulp-platform/ common\_cells & Solderpad 0.51 & FIFOs, arbiters, macros\\
+\code{deps/cv32e40p} & openhwgroup/cv32e40p @ \texttt{b353438} (v1.8.3) & Solderpad 0.51 & CV32E40P with CVFPU\\
+\code{deps/obi} & pulp-platform/obi @ v0.1.7 & Solderpad 0.51 & OBI types\\
+\code{deps/axi_obi} & pulp-platform/axi\_obi @ \texttt{205c9bb} & Solderpad 0.51 & \code{obi_to_axi}\\
+\code{deps/FreeRTOS-Kernel} & FreeRTOS @ V11.1.0 & MIT & RTOS for the firmware\\
+\code{modules/picorv32} & YosysHQ/picorv32 (copy) & ISC & PicoRV32 core\\
+\code{modules/dma} & A.~Forencich verilog-axi (copy) & MIT & DMA engines\\
+\code{modules/spi} & PULP SPI slave (copy) & Solderpad 0.51 & SPI slave\\
+\bottomrule
+\end{longtable}
+
+\section{File lists and defines}\label{sec:filelists}
+\begin{table}[!htbp]
+\centering
+\caption{File lists}\label{tab:filelists}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{File list} & \textbf{Use}\\
+\midrule
+\code{sources.f} & simulation (Verilator), all configurations including the CV32E40P and its register block\\
+\code{verification/uvm/uvm.f} & UVM environment (with \code{sources.f})\\
+\code{fpga/common/sources_synth.f} & Vivado; PicoRV32 configuration only\\
+\code{asic/ihp130/sources_asic.f} & Yosys; PicoRV32 configuration only, with the IHP SRAM wrapper, the DMA copies with FIFO macros and the clock cells\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Order rule: packages before their users (\code{axi_pkg}, \code{cf_math_pkg},
+\code{obi_pkg}, \code{cv32e40p_pkg}, \ldots). Include directories:
+\code{deps/axi/include}, \code{deps/common_cells/include}, \code{include},
+\code{deps/obi/include}, \code{deps/cv32e40p/rtl/include}.
+
+\begin{table}[!htbp]
+\centering
+\caption{Defines}\label{tab:defines}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Define} & \textbf{Effect}\\
+\midrule
+\code{SYNTHESIS} & removes the CPU BFM, the simulation console and checks; adds the port \code{cpu_trap_o}\\
+\code{DEBUG_PRINT} & interconnect protocol checker and transaction log (simulation)\\
+\code{VERILATOR} & set by Verilator; some third-party assertions are skipped\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Integration checklist}
+\begin{enumerate}
+  \item Submodules initialized; the file list matches the configuration.
+  \item \code{rst_ni} asynchronous assert, synchronous de-assert; at least 10 cycles.
+  \item \code{test_mode_i} tied to 0 (or driven by the test controller).
+  \item SPI pins: \code{spi_cs_i} pulled up; unused \code{spi_sdi1..3_i} tied.
+  \item SRAM init file paths adapted, or memories loaded through SPI.
+  \item Memory macros: \code{sram_behavioral} replaced by the technology
+        wrapper (ASIC); sizes supported by the wrapper.
+  \item CV32E40P in synthesis: replace the simulation clock gate
+        (\code{cv32e40p_sim_clock_gate.sv}) by a technology clock gate.
+  \item CV32E40P: it stays stopped after reset; a host (PicoRV32 or the SPI)
+        must load its ITCM and set \reg{REG_CTRL}.\code{fetch_en}, or set
+        \code{Cv32FetchEn} = 1 with a preloaded ITCM (\code{Cv32ItcmInit},
+        simulation and FPGA only).
+  \item Constraints: both clocks, asynchronous clock groups, case analysis on
+        \code{test_mode_i}, I/O delays of the SPI pins (Section~\ref{sec:fpga}).
+  \item At least one output that depends on the logic (otherwise synthesis
+        removes it).
+\end{enumerate}
+
+\section{Extending the SoC}\label{sec:extend}
+\subsection{Adding an accelerator}
+\begin{enumerate}
+  \item Replace the stub in \code{npu_wrapper} (AXIS in from the read DMA,
+        AXIS out to the write DMA). Add configuration registers to
+        \code{npu_wrapper_regs.rdl} and regenerate (Section~\ref{sec:regen}).
+  \item Write a reference model for the UVM environment
+        (Section~\ref{sec:uvmaccel}); the rest of the environment is generic.
+  \item Re-run synthesis: the accelerator is usually the new critical path
+        (in the ASIC flow the slowest paths already run through the NPU FIFOs
+        and the stub).
+\end{enumerate}
+
+\subsection{Adding a manager or a subordinate}
+\begin{enumerate}
+  \item Manager: add a manager port (\code{NoSlvPorts}), a row in
+        \code{XbarConnectivity}, connect \code{slv_reqs[i]}/\code{slv_resps[i]}.
+        Check that 4 + $\lceil\log_2(\text{ports})\rceil$ still fits into
+        \code{TB_ID_W_MST} (8 bits: up to 16 ports).
+  \item Subordinate: add a subordinate port (\code{NoMstPorts}), an address
+        rule (\code{NoAddrRules}), a column in \code{XbarConnectivity}.
+  \item Update the debug engine names, \code{firmware/common/soc.h}, the
+        memory map in this manual and the README.
+\end{enumerate}
+
+\subsection{Regenerating register blocks}\label{sec:regen}
+\begin{lstlisting}
+peakrdl regblock npu_wrapper_regs.rdl --cpuif axi4-lite-flat -o generated/
+peakrdl html     npu_wrapper_regs.rdl -o ./docs/register_map/
+# CV32E40P (in modules/cv32e40p/regs/)
+peakrdl regblock cv32e40p_ctrl_regs.rdl --cpuif axi4-lite-flat -o generated/
+\end{lstlisting}
+All register blocks: PeakRDL-regblock with the \code{axi4-lite-flat} CPU
+interface behind \code{axi_to_axi_lite}; 32-bit writes are taken from the
+half of the 64-bit bus whose strobes are set; reads return the register in
+both halves.
+
+\section{FPGA implementation}\label{sec:fpga}
+\begin{itemize}
+  \item Flow: \code{cd fpga/boards/test && ./run.sh} (Vivado batch, Tcl);
+        reports in \code{build/output/}.
+  \item Part in \code{run_synth.tcl}: \code{xczu9eg-ffvb1156-2-e}
+        (alternative \code{xc7a35tcsg324-1}).
+  \item Constraints (\code{constraints.xdc}): \code{sys_clk} 10~ns,
+        \code{spi_sclk} 20~ns, asynchronous clock groups, case analysis
+        \code{test_mode_i} = 0, I/O delays of the SPI pins. The file explains
+        every constraint.
+\end{itemize}
+
+\section{ASIC implementation (IHP SG13G2)}\label{sec:asic}
+The flow in \code{asic/ihp130/} uses Yosys (with yosys-slang), OpenSTA,
+OpenROAD and KLayout and runs from RTL to a sign-off-checked GDS
+(\code{./run.sh}, stages \code{synth} to \code{report}). The chip top
+\code{chip_top.v} adds the I/O pad ring.
+
+\begin{table}[!htbp]
+\centering
+\caption{ASIC results, tag \texttt{VT-2026-12} (8~KiB SRAMs, whole chip with pads, 2480~\textmu m die)}\label{tab:asic}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Item} & \textbf{Result}\\
+\midrule
+Clock target & \code{sys_clk} 7~ns (143~MHz), \code{spi_sclk} 40~ns (25~MHz)\\
+Timing, typical (1.20~V, 25~\textdegree C) & +0.31~ns setup slack, 149.5~MHz\\
+Timing, slow (1.08~V, 125~\textdegree C) & 93.9~MHz\\
+Timing, fast (1.32~V, $-40$~\textdegree C) & 228~MHz, hold met\\
+Power (typical, default activities) & 104~mW\\
+Sign-off & DRC clean, LVS clean, LEC equivalent\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\cautionbox{The ASIC flow is not adapted to the 32~KiB SRAMs of main
+(\code{sram_behavioral_ihp} supports 1024$\times$64 only) and does not include
+the CV32E40P (32-bit TCMs need another macro or lane selection; the TCM sizes
+should be reduced for the chip).}
+
+% =============================================================================
+\chapter{Verification guide}\label{ch:verif}
+% =============================================================================
+
+\section{Strategy}
+The SoC is verified in layers. Each layer answers a different question:
+
+\begin{table}[!htbp]
+\centering
+\caption{Verification layers}\label{tab:vlayers}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Layer} & \textbf{Question}\\
+\midrule
+Lint (Verilator \code{-Wall}) & is the RTL clean and consistent in all configurations?\\
+Directed SoC testbench & do the paths of the SoC work (SRAM, NPU, sampler, SPI)?\\
+Firmware testbench & does real software run on the PicoRV32 (bare metal, FreeRTOS, interrupts), and on both CPUs together (host and worker)?\\
+CV32E40P connection test & are the CV32E40P, its FPU, TCMs, TCM port, control registers and doorbells connected correctly?\\
+UVM environment & is every NPU job correct for random and corner-case input (reference model, coverage)? Do the CV32E40P registers and TCM port behave as specified?\\
+Code coverage & which RTL has no test exercised?\\
+Implementation checks & STA, LEC, DRC, LVS in the ASIC flow\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Tools}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Tool} & \textbf{Version}\\
+\midrule
+Verilator & 5.052 (UVM); 5.020, 5.026, 5.052 for the directed testbenches\\
+UVM & IEEE 1800.2-2020, release 2020.3.2, branch \code{uvm-2020-3.2-vlt} (chipsalliance/uvm-verilator)\\
+Z3 & any recent version (constraint solver for \code{randomize()})\\
+RISC-V GCC & xPack \code{riscv-none-elf-gcc} 14.3 (PicoRV32: rv32i/ilp32; CV32E40P: rv32imc\_zfinx\_zicsr/ilp32)\\
+liblz4 & needed for FST waveforms\\
+Surfer & waveform viewer\\
+\bottomrule
+\end{tabularx}
+
+\section{Running the testbenches}
+\code{run_soc_tb.sh} builds and runs one testbench; each mode builds into its
+own folder (\code{obj_dir_<mode>/}, with a CPU option
+\code{obj_dir_<mode>_<CPU>/}, e.g.\ \code{obj_dir_uvm_BOTH/}).
+
+\begin{longtable}{@{}p{6.2cm}p{\dimexpr\linewidth-6.2cm-2\tabcolsep}@{}}
+\caption{Simulation modes}\label{tab:modes}\\
+\toprule
+\textbf{Command} & \textbf{What it runs}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Command} & \textbf{What it runs}\\
+\midrule
+\endhead
+\code{./run_soc_tb.sh} & directed SoC testbench \code{soc_tb}\\
+\code{./run_soc_tb.sh tb BOTH} & the same with \code{Cpu = "BOTH"} (the CV32E40P stays stopped)\\
+\code{./run_soc_tb.sh fw +FIRMWARE=<hex>} & firmware testbench, PicoRV32 runs the program\\
+\code{./run_soc_tb.sh fw BOTH +FIRMWARE=firmware/build/cv32_host_test.hex} & two-core firmware test\\
+\code{./run_soc_tb.sh cv32 CV32E40P} & CV32E40P connection test, CV32E40P on port 3\\
+\code{./run_soc_tb.sh cv32 BOTH} & the same with both CPUs\\
+\code{./run_soc_tb.sh uvm +UVM_TESTNAME=<test>} & UVM test\\
+\code{./run_soc_tb.sh uvm BOTH +UVM_TESTNAME=cv32_ctrl_test} & UVM test of the CV32E40P (model with both CPUs)\\
+\code{... wf} & with waveform (\code{dump.fst}, opens Surfer)\\
+\code{... debug} & with \code{DEBUG_PRINT}\\
+\code{./run_soc_tb.sh uvm cov ...} & with code coverage\\
+\code{verification/uvm/scripts/regress.sh N J} & regression: N seeds $\times$ J jobs\\
+\bottomrule
+\end{longtable}
+
+\section{Directed SoC testbench}
+\code{soc_tb.sv} drives the CPU BFM and an SPI master model. Checks (each
+prints \code{SUCCESS} or \code{FAIL}):
+\begin{enumerate}
+  \item SRAM write and read-back through the BFM;
+  \item data sampler: 32 bytes, contents and status;
+  \item NPU: a 63-byte job (partial last beat), output = input + 1 per 32-bit word;
+  \item SPI: idle check, two words written by SPI and read by the BFM, a word
+        written by the BFM and read by SPI (both halves).
+\end{enumerate}
+Pass criterion: 4 \code{SUCCESS}, 0 \code{FAIL}.
+
+\section{Firmware testbench}
+\code{verification/firmware/soc_fw_tb.sv} loads \code{+FIRMWARE=<file.hex>}
+into the Exec SRAM during reset and runs the PicoRV32. Pass: exit code 0. Fail:
+another exit code, a CPU trap, or the cycle limit (\code{+MAX_CYCLES}, default
+20\,000\,000). Programs: \code{boot_test} (about 88\,000 cycles) and
+\code{freertos_demo} (about 2.1 million cycles). The parameter \code{Cpu}
+selects the SoC configuration; with \code{BOTH}, \code{cv32_host_test}
+(about 830\,000 cycles) checks the two CPUs together:
+\begin{enumerate}
+  \item the PicoRV32 holds the CV32E40P in reset, copies the worker image into
+        the ITCM through the crossbar and reads it back;
+  \item it starts the worker and waits for its doorbell (IRQ~5): state READY;
+  \item three jobs: a dot product with the vectors in the DTCM, an AXPY with
+        $x$ in the Data SRAM (the worker reads it through its AXI port), a dot
+        product with both vectors in the Data SRAM. The PicoRV32 computes the
+        same in software floating point and compares bit by bit;
+  \item it stops the worker (\code{in_reset}), restarts it: READY again, job
+        count 0; 5 doorbells in total.
+\end{enumerate}
+
+\section{CV32E40P connection test}
+\code{modules/soc_top/cv32_smoke_tb.sv}, no firmware: a short program
+(assembled with the GNU assembler; the words are in the testbench) is loaded by
+the BFM through the TCM port. One check per connection:
+
+\noindent\begin{tabularx}{\linewidth}{@{}p{0.52\linewidth}X@{}}
+\toprule
+\textbf{Check} & \textbf{Proves}\\
+\midrule
+program loaded and read back through the crossbar, DTCM word with both halves & TCM port, half order\\
+\reg{REG_STATUS} = 0, start by \reg{REG_CTRL} & control port\\
+first fetch at \hex{3000\_0080} & clock, reset, fetch enable, boot address\\
+constant 2.25 loaded from the ITCM & ITCM data path\\
+\code{fadd.s}, \code{fmul.s} results & FPU (Zfinx)\\
+result written to and read from the ITCM & ITCM arbiter (the fetch waits)\\
+DTCM write/read & DTCM\\
+8 rounds store/load at \hex{1000\_0100} & crossbar path through \code{obi_to_axi}\\
+ITCM load directly after each crossbar load & answers in program order\\
+exit code 0 & the whole chain\\
+BFM reads the ITCM while the core runs & priority of the TCM port (the core waits)\\
+\reg{REG_STATUS}.\code{sleep} after \code{wfi} & status\\
+BFM rings the core; its handler clears the doorbell and rings back exactly once & doorbells, interrupt 16, vector table\\
+restart, then 8 resets in the middle of the AXI loop, run 3 correct & stop and restart\\
+1-cycle forced reset with an AXI access open (white box) & release waits for open accesses\\
+with \code{BOTH}: the PicoRV32 polls \reg{REG_CTRL}, then both on the crossbar together & second CPU in parallel\\
+\bottomrule
+\end{tabularx}
+\medskip
+
+Negative checks were run once (mutations of the RTL): without the ITCM
+arbiter, without the order protection, without the core waiting for the TCM
+port, and without the reset release waiting for open accesses, the test fails.
+Removing the read-back from the doorbell handler is \emph{not} detected: in
+this timing the clear arrives early enough anyway.
+
+\section{UVM environment}\label{sec:uvm}
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  blk/.style={draw,thick,rounded corners=2pt,align=center,minimum height=0.8cm,fill=white},
+  bus/.style={-{Latex[length=2mm]},thick}]
+  \node[blk,fill=blue!8] (test) at (0,4.2) {test (\code{npu_stub_*_test})};
+  \node[blk] (seq) at (0,3.0) {sequence \code{npu_job_seq}};
+  \node[blk,fill=blue!8] (agent) at (0,1.8) {CPU AXI agent};
+  \node[blk,fill=orange!12,minimum width=5cm] (dut) at (4.5,0.4) {DUT: \code{soc} (BFM $\to$ crossbar $\to$ NPU wrapper)};
+  \node[blk] (cmon) at (2.0,-1.2) {\code{cfg_mon}};
+  \node[blk] (dmon) at (7.0,-1.2) {\code{dat_mon}};
+  \node[blk] (obs) at (4.5,-2.4) {\code{npu_observer}};
+  \node[blk,fill=green!8] (sb) at (2.4,-3.7) {\code{npu_scoreboard}\\+ \code{npu_ref_model}};
+  \node[blk,fill=green!8] (cov) at (6.6,-3.7) {\code{npu_coverage}};
+  \draw[bus] (test) -- (seq);
+  \draw[bus] (seq) -- (agent);
+  \draw[bus] (agent) |- (dut.west);
+  \draw[bus] (dut.south -| cmon) -- (cmon);
+  \draw[bus] (dut.south -| dmon) -- (dmon);
+  \draw[bus] (cmon) |- (obs);
+  \draw[bus] (dmon) |- (obs);
+  \draw[bus] (obs) -- (sb);
+  \draw[bus] (obs) -- (cov);
+\end{tikzpicture}
+\caption{UVM environment of the NPU}\label{fig:uvm}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{SoC environment:} the CPU AXI agent drives the CPU BFM; a
+        scoreboard with a golden memory checks SRAM accesses.
+  \item \textbf{NPU environment:} the sequence does what firmware would do
+        (input data, six registers, poll \code{done}); two passive monitors
+        record every AXI burst at the configuration and the data port of the
+        NPU wrapper; the observer builds one job from them; the scoreboard
+        compares the DMA writes byte by byte with the reference model;
+        coverage records length class, partial beat, 4~KiB crossings, burst
+        count and data kind.
+\end{itemize}
+
+\begin{longtable}{@{}p{4.4cm}p{\dimexpr\linewidth-4.4cm-2\tabcolsep}@{}}
+\caption{UVM tests}\label{tab:tests}\\
+\toprule
+\textbf{Test} & \textbf{What it checks}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Test} & \textbf{What it checks}\\
+\midrule
+\endhead
+\code{soc_sram_read_write_test} & Data SRAM through the BFM, golden memory\\
+\code{npu_stub_smoke_test} & one fixed NPU job\\
+\code{npu_stub_rand_test} & \code{+NUM_JOBS} random jobs (addresses, lengths 1--2048 bytes, data)\\
+\code{npu_stub_corner_test} & one beat, one byte, 4~KiB crossings, longest job, all-ones data\\
+\code{npu_status_test} & NPU status registers: reset, busy, done, W1C, error flag and codes (DECERR)\\
+\code{sampler_status_test} & sampler status and error registers, samples in memory\\
+\code{fw_test} & firmware program, exit code (with \code{cv32_host_test}: on the model with both CPUs)\\
+\code{cv32_ctrl_test} & CV32E40P (model with a CV32E40P): register reset values, first and last word of both TCMs through the crossbar, doorbell set and write-1-to-clear, start of a small program (marker in the DTCM, doorbell, \code{sleep}), stop and restart; 28 checks\\
+\bottomrule
+\end{longtable}
+
+\subsection{Adding an accelerator to the environment}\label{sec:uvmaccel}
+Only the accelerator-specific part changes: create
+\code{verification/uvm/accel/<name>/} with a reference model that extends
+\code{npu_ref_model} and implements \code{predict()}; copy the stub tests and
+select the model with a factory override; extend workload, sequence and
+coverage only if needed. The step-by-step guide with templates is in
+\code{verification/uvm/README.md}.
+
+\section{Coverage}
+\begin{itemize}
+  \item \textbf{Functional coverage:} covergroups per NPU job; built with
+        \code{--coverage-user}; report with \code{cov_report.py} (merges runs).
+        Uncovered bins become directed tests (example: 4~KiB crossings in
+        \code{npu_stub_corner_test}).
+  \item \textbf{Code coverage:} \code{cov} mode, line, branch and toggle
+        coverage of the own RTL only (\code{code_coverage.vlt} excludes
+        third-party IP, BFM, testbenches, UVM); report with
+        \code{code_cov_report.py}. It is reported per model: the same file in
+        two models gives separate coverage points, so merging them would mix
+        two designs. Default model: 97.4\,\% blocks, 92.4\,\% branches. Model
+        with the CV32E40P (its two tests only): \code{cpu_cv32e40p_axi} 100\,\%
+        blocks, 94.7\,\% branches (uncovered: the simulation-only exit
+        branch), \code{cv32e40p_ctrl_regs} 100\,\% blocks.
+\end{itemize}
+
+\section{Regression}
+\code{verification/uvm/scripts/regress.sh} builds two models (default CPU,
+and \code{Cpu = "BOTH"} in \code{obj_dir_uvm_BOTH/}), runs all tests (random
+test with several seeds, firmware tests if a RISC-V GCC is found, the CV32E40P
+tests on the second model; 14 runs with 5 seeds), prints one PASS/FAIL line
+per run, the merged functional coverage and the code coverage per model, and
+returns 0 only if all runs pass, so it can run in CI. A failing random run is reproduced with its seed
+(\code{+verilator+seed+<n>}).
+
+\section{Debug aids}
+Waveforms (\code{wf}), \code{DEBUG_PRINT} (protocol checker and transaction
+log), \code{+UVM_VERBOSITY=UVM_HIGH} (every burst of the NPU monitors), the
+simulation console of the CPUs.
+
+\section{Sign-off criteria}
+A change is ready to merge when:
+\begin{enumerate}
+  \item lint shows no errors in all \code{Cpu} configurations;
+  \item the directed testbench passes (4 \code{SUCCESS}, 0 \code{FAIL}) in the
+        default configuration, with identical output to the previous version
+        where the change does not intend a difference;
+  \item the regression passes with at least 5 seeds;
+  \item functional coverage of the NPU environment is 100\,\% of the bins;
+  \item for changes to the CV32E40P: both connection tests, the two-core
+        firmware test and \code{cv32_ctrl_test} pass (the last two are part of
+        the regression);
+  \item for changes that reach the implementation: synthesis without new
+        warnings, STA, and for a tape-out LEC, DRC and LVS clean.
+\end{enumerate}
+
+\section{Known tool limitations}
+\begin{itemize}
+  \item Verilator 5.052: per-coverpoint coverage queries and
+        \code{covergroup ... with function sample} do not work; per-bin
+        results come from \code{coverage.dat}.
+  \item \code{$past()} with a loop index returned wrong values; the protocol
+        checker uses registered copies instead.
+  \item Comments starting with the word ``Verilator'' are read as pragmas.
+  \item UVM 2020.3.2 needs a one-line workaround in \code{uvm_lru_cache.svh}
+        (see the UVM README).
+  \item FST waveforms need the lz4 headers.
+\end{itemize}
+
+% =============================================================================
+\chapter{Software guide}\label{ch:sw}
+% =============================================================================
+
+\section{Toolchain and build}
+\begin{lstlisting}
+make -C firmware                               # CROSS=riscv-none-elf- (default)
+make -C firmware CROSS=riscv64-unknown-elf-    # another prefix
+./run_soc_tb.sh fw +FIRMWARE=firmware/build/boot_test.hex
+./run_soc_tb.sh fw BOTH +FIRMWARE=firmware/build/cv32_host_test.hex
+\end{lstlisting}
+The Makefile builds \code{build/<program>.elf/.bin/.hex}; \code{bin2hex64.py}
+writes one 64-bit word per line for \code{$readmemh}. For the CV32E40P it
+builds \code{build/cv32_worker.elf} and the ITCM image
+\code{build/cv32_worker.bin}; \code{cv32e40p/image.S} puts this image into the
+PicoRV32 program \code{cv32_host_test} (\code{.incbin}).
+
+\section{Memory layout (PicoRV32)}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Address} & \textbf{Size} & \textbf{Content}\\
+\midrule
+\hex{0000\_0000} & 32 KiB & vectors (\hex{00} reset, \hex{10} interrupt), code, constants, initial values of \code{.data}\\
+\hex{1000\_0000} & 32 KiB & \code{.data}, \code{.bss} (FreeRTOS heap, 20~KiB), main stack 1~KiB (interrupt stack with FreeRTOS), DMA buffers (last 2~KiB, \code{__dma_start})\\
+\bottomrule
+\end{tabularx}
+
+The sizes must agree in three places: \code{ExecMemDepth}/\code{DataMemDepth}
+in \code{soc.sv}, \code{EXEC_SIZE}/\code{DATA_SIZE} in the Makefile, and this
+manual.
+
+\section{Startup and HAL}
+\begin{itemize}
+  \item \code{crt0.S}: vectors, stack, \code{.data} copy, \code{.bss} clear,
+        default interrupt entry.
+  \item \code{soc.h}: addresses and register fields of all blocks (the C view of
+        Chapter~\ref{ch:prog}).
+  \item \code{picorv32.h}: the custom instructions \code{maskirq},
+        \code{timer}, \code{getq}, \code{setq}, \code{retirq}.
+  \item \code{console.c}: \code{con_printf}, \code{sim_exit}.
+  \item \code{libc_min.c}: \code{memset}, \code{memcpy} and friends (no C library).
+\end{itemize}
+
+\section{Interrupt handling (PicoRV32)}
+On an interrupt the core jumps to \hex{10} with the return address in
+\code{q0} and the pending interrupts in \code{q1}; it takes no other interrupt
+until \code{retirq}. The handler clears the source (\code{done}, write 1).
+Never mask IRQ~1 and IRQ~2 (Table~\ref{tab:irq}).
+
+\section{FreeRTOS port}
+The PicoRV32 has no standard RISC-V interrupt registers, so
+\code{firmware/freertos/port/} is a dedicated port:
+\begin{itemize}
+  \item tick from the built-in timer: \code{configCPU_CLOCK_HZ} /
+        \code{configTICK_RATE_HZ} = 100~MHz / 2~kHz = 50\,000 cycles;
+  \item yield with \code{ecall} (IRQ~1); critical sections mask all IRQs
+        except 1 and 2;
+  \item context switch in \code{portASM.S}: a 32-word frame with the
+        registers, return address, IRQ mask and critical nesting count;
+  \item peripheral interrupts (IRQ~3, 4) go to
+        \code{vApplicationIrqHandler(irqs)}, which may use \code{...FromISR}
+        functions.
+\end{itemize}
+
+\section{CV32E40P software}
+\paragraph{Build.} \code{-march=rv32imc_zfinx_zicsr -mabi=ilp32}. There is no
+Zfinx variant of \code{libgcc} in the toolchain; it links the
+\code{rv32imc/ilp32} variant, which has the same calling convention (floats in
+the integer registers); the floating-point operations themselves become FPU
+instructions. \code{-ffp-contract=off}: no fused multiply-add from a separate
+multiply and add, so the results round exactly as written (the host test
+compares bit by bit; with fused operations the AXPY results differ in the last
+bit). The \code{cv.*} PULP instructions need the CORE-V GCC or inline assembly.
+
+\paragraph{Memory layout.}\leavevmode\par
+\noindent\begin{tabularx}{\linewidth}{@{}p{2.4cm}p{1.1cm}X@{}}
+\toprule
+\textbf{Address} & \textbf{Size} & \textbf{Content}\\
+\midrule
+\hex{3000\_0000} & 128 B & vector table: 32 jumps (exceptions at \hex{00}, interrupt $i$ at $4i$; 16 = doorbell)\\
+\hex{3000\_0080} & & boot address \code{_start}, code, constants, initial values of \code{.data}\\
+\hex{3010\_0000} & 1 KiB & shared memory with the host: mailbox at \hex{000}, vector $x$ at \hex{100}, vector $y$ at \hex{200} (\code{common/cv32_mailbox.h})\\
+\hex{3010\_0400} & & \code{.data}, \code{.bss}, stack 2~KiB\\
+\bottomrule
+\end{tabularx}
+
+\paragraph{Files.} \code{firmware/cv32e40p/}: \code{crt0.S} (vector table,
+startup; weak handlers \code{cv32_db_isr} and \code{cv32_trap}),
+\code{link.ld.in} (checks the size of the vector table and the position of the
+shared memory), \code{cv32e40p.h} (CSR access, \code{wfi}), \code{worker.c}.
+The worker shares \code{console.c} and \code{libc_min.c} with the PicoRV32.
+
+\paragraph{Interrupt handlers.} In C with
+\code{__attribute__((interrupt("machine")))}: the compiler saves the used
+registers (and \code{fcsr}) and ends with \code{mret}. The doorbell handler
+writes 1 to \reg{REG_DB_CV32}, reads it back, and sets a flag.
+
+\paragraph{Waiting for a job without losing a doorbell.} Checking a flag and
+then sleeping has a gap: a doorbell between the two would wake nothing. The
+worker clears \code{mstatus.MIE} around the check and the \code{wfi}: a
+pending interrupt that is enabled in \code{mie} still wakes \code{wfi}, and the
+handler runs when \code{MIE} is set again.
+
+\paragraph{Host and worker protocol.} The mailbox holds \code{state}
+(BOOTING, READY, BUSY, DONE, ERROR), \code{cmd} (DOT, AXPY), \code{n}, the
+vector addresses (DTCM or Data SRAM), the scalar \code{a}, the result, the job
+count and, after an unexpected trap, \code{mcause} and \code{mepc}. Sequence:
+Section~\ref{sec:seq}.
+
+% =============================================================================
+\appendix
+\chapter{Known limitations and open issues}\label{app:errata}\label{sec:errata}
+% =============================================================================
+
+\begin{longtable}{@{}p{0.7cm}>{\raggedright\arraybackslash}p{4.2cm}p{\dimexpr\linewidth-4.9cm-4\tabcolsep}@{}}
+\caption{Known limitations}\label{tab:errata}\\
+\toprule
+\textbf{No.} & \textbf{Limitation} & \textbf{Effect and workaround}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{No.} & \textbf{Limitation} & \textbf{Effect and workaround}\\
+\midrule
+\endhead
+1 & NPU is a stub & adds 1 per word; replace with a real accelerator (Section~\ref{sec:extend})\\
+2 & no DMA into the CV32E40P TCMs & the host copies data word by word, or the CV32E40P reads the Data SRAM itself. Planned: a general-purpose DMA on the crossbar (e.g.\ PULP iDMA) that uses the TCM port\\
+3 & no timer for the CV32E40P & OS tick and timeouts not available; \code{mcycle}/\code{minstret} can measure time. Candidate: \code{pulp-platform/clint}\\
+4 & no reset control for the PicoRV32 & SPI program loading of the PicoRV32 relies on it waiting in a loop; planned: reset register or boot ROM. (The CV32E40P has one: \reg{REG_CTRL})\\
+5 & address and length registers have no reset & program them before every start\\
+6 & DMAs support only 8-byte aligned addresses & align buffers; the linker script provides an aligned DMA region\\
+7 & CV32E40P ignores AXI error responses & a DECERR on a load returns undefined data without a trap\\
+8 & SRAM \code{InitFile} paths are absolute & adapt in \code{soc.sv}; missing files only give warnings\\
+9 & ASIC flow not adapted to 32~KiB SRAMs and the CV32E40P & see Section~\ref{sec:asic}\\
+10 & FPGA: SPI clock through LUTs & replace the clock cells by FPGA primitives for a board\\
+11 & CV32E40P configurations: FPGA/ASIC file lists do not include the core & add the CV32E40P part of \code{sources.f}; replace the simulation clock gate\\
+12 & LPDDR4 model not integrated & simulation model only\\
+13 & last byte of the base address windows not mapped & the four rules of the base map use end = start + size $- 1$, but \code{addr_decode} treats the end as exclusive: a single access that starts at the last byte (e.g.\ \hex{1000\_7FFF}) gets DECERR. Aligned 32- and 64-bit accesses work. Fix: end = start + size\\
+14 & with \code{Cpu = "CV32E40P"} the core can reset itself & a write of \code{core_reset} = 1 by the CV32E40P stops it until the SPI clears the bit\\
+\bottomrule
+\end{longtable}
+
+\end{document}
